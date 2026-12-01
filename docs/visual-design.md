@@ -184,7 +184,7 @@ Costs are rough: **S** is an afternoon, **M** is a day or two, **L** is a week o
 
 | # | Idea | Cost | Buys | Verdict |
 |---|---|---|---|---|
-| M1 | **Promotion sequence** — the field visibly reorganises over a few seconds | M | Promotions are the spine of the run | **Partly done:** the morph now takes several seconds rather than one, and the banner became a line that fades. A choreographed sequence is still open |
+| M1 | ~~**Promotion sequence**~~ — **done** | M | Promotions are the spine of the run | Gather, stillness, turn: the field slows to a drift and its streaks shorten to points, the body warms, and at the turn the new body, its name and a bell arrive together while one faint wave crosses the field. First Light has its own: darkness, a pinpoint, the catch, and a front of light that turns every rock to the new star. A star reaching your sky flares, rings, shows its name, and ripples through the rest |
 | M2 | ~~**Pulse feedback**~~ — superseded | S | | The pulse no longer pays, so it became a stir: a ripple where you touched and a swirl in what is near it |
 | M3 | **Idle breathing on everything** | S | Already there on the core | Leave it |
 
@@ -194,7 +194,7 @@ Costs are rough: **S** is an afternoon, **M** is a day or two, **L** is a week o
 |---|---|---|---|---|
 | A1 | ~~**Ambient drone that changes by stage**~~ — **done** | M | The single cheapest way to make a quiet game feel deep | Generated, off until asked for: the root walks down a pentatonic as the body grows, with sparse notes over it |
 | A2 | **A note on absorption** | S | — | No. At hundreds of absorptions a second it is a machine gun |
-| A3 | ~~**One sound for the supernova**~~ — **done**, as a bell | S | Punctuation | A bell, inharmonic like a struck bar, marks a promotion and a star let go |
+| A3 | ~~**One sound for the supernova**~~ — **done**, as a bell | S | Punctuation | A bell, inharmonic like a struck bar, marks a promotion and a star let go. The drone draws in through a promotion's stillness; First Light is a rolled chord in the new key instead of a bell, and a star reaching your sky two soft high notes |
 
 ---
 

@@ -410,6 +410,9 @@ test.describe('the game runs', () => {
 
     // Between stars: the field is empty and the next cloud is a choice.
     await expect(page.locator('.stage-name')).toHaveText('Between stars');
+
+    // Its light rises to its place in the sky, and arrives: a moment of its own.
+    await expect(page.locator('main.app')).toHaveAttribute('data-moment', 'arrival', { timeout: 40_000 });
     await expect(page.getByTestId('caption-choose')).toBeVisible();
     await expect(page.getByTestId('choose')).toBeVisible();
     await expect(page.getByTestId('offer')).toHaveCount(3);
@@ -441,6 +444,80 @@ test.describe('the game runs', () => {
     await returning.close();
 
     expect(errors, 'nothing thrown while the star was let go').toEqual([]);
+  });
+
+  test('goes dark before First Light, and comes back lit by the new star', async ({ page }) => {
+    // The one promotion that is not like the others: the brown dwarf goes out, the field and
+    // the sky darken, and then the core catches. Seeded about ten seconds short of a red
+    // dwarf, with every current held so the income cannot change under the test: long
+    // enough for the field to have filled in before it goes dark.
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    const levels = { gravity: 50, radius: 40, density: 6, particleMass: 35, efficiency: 12 };
+    const held = Object.fromEntries(
+      ['gravity', 'radius', 'density', 'particleMass', 'efficiency', 'disk', 'confinement', 'magnetic'].map((id) => [id, false]),
+    );
+    await seedSave(page, {
+      version: 5,
+      mass: '5.99965e14',
+      totalMassEver: '5.99965e14',
+      levels,
+      levelsEver: { ...levels, density: 120 },
+      autoBuy: held,
+      rebasedStage: 8,
+      stageSeen: 8,
+      cloud: { seed: 3, name: 'Ember Reach', ceiling: 'yellowDwarf', pace: 1, trait: 'quiet', hue: 18 },
+      settings: { particleBudget: 1200, reducedMotion: false },
+    });
+    await page.reload();
+    await expect(page.locator('.stage-name')).toHaveText('Brown Dwarf');
+
+    const box = (await page.locator('canvas').boundingBox()) as Box;
+    const middle = { x: box.x + box.width / 2 - 240, y: box.y + box.height / 2 - 150, width: 480, height: 300 };
+    const app = page.locator('main.app');
+
+    // The lit field is the last of it before the moment begins. Sampled continuously until
+    // then, because a software renderer under load can take most of a gather to produce one
+    // screenshot, and the start is noticed within a frame or two rather than on the next
+    // poll of an assertion.
+    let begun = false;
+    const beginning = page
+      .waitForFunction(() => document.querySelector('main.app')?.getAttribute('data-moment') === 'ignition', null, {
+        timeout: 30_000,
+        polling: 50,
+      })
+      .then(() => (begun = true));
+    let lit = 0;
+    while (!begun) {
+      const sample = await luminance(page, middle);
+      if (!begun) lit = sample.mean;
+    }
+    await beginning;
+
+    // It begins, and the caption holds the name of what is ending until the turn.
+    await expect(page.locator('.stage-name')).toHaveText('Brown Dwarf');
+
+    // The dark: the darkest the middle of the screen gets before the turn. Sampled rather
+    // than taken once, because a software renderer draws slowly enough that one screenshot
+    // can land anywhere in the gather.
+    let dark = lit;
+    while ((await app.getAttribute('data-phase')) === 'gather') {
+      const sample = await luminance(page, middle);
+      if ((await app.getAttribute('data-phase')) === 'gather') dark = Math.min(dark, sample.mean);
+    }
+    // Measured at about a third: a slowing field thins a little by itself, but not like this.
+    expect(dark, 'the field goes dark before the core catches').toBeLessThan(lit * 0.5);
+
+    // The turn: the new name, the line that says what happened, and the light coming back.
+    await expect(app).toHaveAttribute('data-phase', 'after', { timeout: 10_000 });
+    await expect(page.locator('.stage-name')).toHaveText('Red Dwarf');
+    await expect(page.locator('.whisper .eyebrow')).toHaveText('First light');
+    await page.waitForTimeout(4000);
+    const after = await luminance(page, middle);
+    // Measured at about four times the dark.
+    expect(after.mean, 'and comes back lit by a star').toBeGreaterThan(dark * 2);
+
+    expect(errors, 'nothing thrown through the moment').toEqual([]);
   });
 
   test('is an empty field between stars', async ({ page }) => {
@@ -600,16 +677,16 @@ test.describe('sound, if you want it', () => {
 
   /**
    * The only honest check of a synthesiser is to listen to it. The closest a test can come is
-   * to render the drone, a note and a bell offline and look at the samples: there should be
-   * sound, it should not clip, and none of it should be NaN — which is what a bad parameter
-   * ramp produces, silently, in every browser.
+   * to render the drone, a note, a bell, and a moment's hush, chord and chime offline and look
+   * at the samples: there should be sound, it should not clip, and none of it should be NaN —
+   * which is what a bad parameter ramp produces, silently, in every browser.
    */
-  test('renders a drone, a note and a bell that are audible, unclipped and finite', async ({ page }) => {
+  test('renders the drone and every sound a moment makes, audible, unclipped and finite', async ({ page }) => {
     await page.goto('/?audiotest');
     await page.waitForFunction(() => '__renderAmbience' in window);
     const result = await page.evaluate(async () => {
       const render = (window as unknown as { __renderAmbience: (s: number) => Promise<{ peak: number; rms: number; nan: boolean }> }).__renderAmbience;
-      return render(4);
+      return render(6);
     });
     expect(result.nan).toBe(false);
     expect(result.peak).toBeGreaterThan(0.01);

@@ -1,5 +1,6 @@
 import { createField, type FieldRates } from '../src/render/Field';
-import { STAGES } from '../src/sim/stages';
+import { turnDelay } from '../src/render/moment';
+import { STAGES, type Stage } from '../src/sim/stages';
 
 /**
  * A dev-only gallery for the shader bodies.
@@ -16,6 +17,9 @@ import { STAGES } from '../src/sim/stages';
  *   &sky=40              a sky with forty of your stars in it
  *   &hue=338             the nebula of a cloud of that hue
  *   &release=supernova   let the star go after two seconds (or nebula, or ember)
+ *   &promote=redDwarf    after two seconds, the promotion to that stage, as a moment;
+ *                        from a brown dwarf to any star it is First Light. &brief for the
+ *                        short one that late promotions get.
  */
 
 const parent = document.getElementById('field') as HTMLElement;
@@ -28,28 +32,40 @@ const scale = Number(new URLSearchParams(location.search).get('scale') ?? stage.
 label.textContent = `${stage.name}  ·  ${stage.look.body}`;
 
 const params = new URLSearchParams(location.search);
-const field = await createField(parent, {});
+const field = await createField(parent, {
+  // For scripted screenshots: when a released star reached its place, in page time.
+  onArrive: () => ((window as unknown as { arrivedAt?: number }).arrivedAt = performance.now()),
+});
 
-const rates: FieldRates = {
-  spawnRate: 30,
-  captureFraction: 0.45,
-  coreScale: scale,
-  coreColour: stage.look.core,
-  particleColour: stage.look.particle,
-  particleSize: stage.look.particleSize,
-  particleCount: stage.look.particleCount,
-  orbit: stage.look.orbit,
-  drag: stage.look.drag,
-  lifetime: stage.look.lifetime,
-  width: stage.look.width,
-  grain: stage.look.grain,
-  tilt: stage.look.tilt,
-  body: stage.look.body,
-  budget: 1200,
-  reducedMotion: false,
-  density: 1,
-  present: true,
-};
+function looked(base: FieldRates, look: Stage['look']): FieldRates {
+  return {
+    ...base,
+    coreColour: look.core,
+    particleColour: look.particle,
+    particleSize: look.particleSize,
+    particleCount: look.particleCount,
+    orbit: look.orbit,
+    drag: look.drag,
+    lifetime: look.lifetime,
+    width: look.width,
+    grain: look.grain,
+    tilt: look.tilt,
+    body: look.body,
+  };
+}
+
+const rates: FieldRates = looked(
+  {
+    spawnRate: 30,
+    captureFraction: 0.45,
+    coreScale: scale,
+    budget: 1200,
+    reducedMotion: false,
+    density: 1,
+    present: true,
+  } as FieldRates,
+  stage.look,
+);
 field.setRates(rates);
 
 const classes = STAGES.filter((s) => s.spectral);
@@ -73,7 +89,7 @@ const fate = params.get('release');
 if (fate === 'nebula' || fate === 'supernova' || fate === 'ember') {
   setTimeout(() => {
     const id = sky.length + 1;
-    const star = { id, x: 0.85, y: 0.3, colour: stage.look.core, heat: 3 };
+    const star = { id, x: 0.85, y: 0.3, colour: stage.look.core, heat: 3, name: 'Vela Minor', className: stage.name };
     field.setSky([...sky, star]);
     field.release({ fate, colour: stage.look.core, starId: id });
     field.setRates({ ...rates, present: false, density: 0 });
@@ -91,20 +107,22 @@ if (other) {
       showingFirst = !showingFirst;
       const look = (showingFirst ? stage : second).look;
       label.textContent = `${(showingFirst ? stage : second).name}  ·  ${look.body}`;
-      field.setRates({
-        ...rates,
-        coreColour: look.core,
-        particleColour: look.particle,
-        particleSize: look.particleSize,
-        particleCount: look.particleCount,
-        orbit: look.orbit,
-        drag: look.drag,
-        lifetime: look.lifetime,
-        width: look.width,
-        grain: look.grain,
-        tilt: look.tilt,
-        body: look.body,
-      });
+      field.setRates(looked(rates, look));
     }, 4000);
   }
+}
+
+const promoteTo = STAGES.find((s) => s.id === params.get('promote'));
+if (promoteTo) {
+  const ignition = stage.look.body === 'ember' && promoteTo.look.body === 'star';
+  const kind = ignition ? 'ignition' : params.has('brief') ? 'brief' : 'promotion';
+  setTimeout(() => {
+    // For scripted screenshots: when the moment began, in page time.
+    (window as unknown as { momentStart?: number }).momentStart = performance.now();
+    field.promote({ kind, colour: ignition ? promoteTo.look.core : promoteTo.look.particle });
+    setTimeout(() => {
+      label.textContent = `${promoteTo.name}  ·  ${promoteTo.look.body}`;
+      field.setRates(looked({ ...rates, coreScale: promoteTo.look.scale }, promoteTo.look));
+    }, turnDelay(kind) * 1000);
+  }, 2000);
 }

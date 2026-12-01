@@ -73,6 +73,8 @@
   class="app"
   class:idle={idle && !sheetOpen}
   class:still={view.reducedMotion}
+  data-moment={view.moment}
+  data-phase={view.momentPhase}
   style="--accent: {view.accent}"
 >
   <!-- The field is the whole screen. It renders the numbers; it never produces them. Touching
@@ -215,6 +217,12 @@
   .app.idle :global(.caption),
   .app.idle .summon {
     opacity: 0.28;
+  }
+
+  /* First Light is the one moment the margin steps back for: the dark before it is the point. */
+  .app[data-moment='ignition'][data-phase='gather'] :global(.caption),
+  .app[data-moment='ignition'][data-phase='gather'] .summon {
+    opacity: 0.08;
   }
 
   .summon,

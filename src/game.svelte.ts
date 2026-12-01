@@ -35,7 +35,16 @@ import {
 } from './sim/sky';
 import { TRAIT_DEFS, capOf, ceilingStageOf } from './sim/clouds';
 import { forecastCloud, forecastRun, roughly } from './sim/forecast';
-import { STAGES, stageAt, stageIndexById, stageIndexFor, stageOfClass, stageProgress, type Fate } from './sim/stages';
+import {
+  IGNITION_STAGE,
+  STAGES,
+  stageAt,
+  stageIndexById,
+  stageIndexFor,
+  stageOfClass,
+  stageProgress,
+  type Fate,
+} from './sim/stages';
 import { COMPLETE_AT } from './sim/clouds';
 
 /** Blend two packed RGB colours. */
@@ -82,7 +91,8 @@ function accentOf(rgb: number): string {
 }
 import { deserialize, exportSave as exportSaveString, importSave, serialize } from './sim/save';
 import { clearSave, readSave, writeSave } from './storage';
-import { createField, type FieldHandle, type SkyStar } from './render/Field';
+import { createField, type FieldHandle, type MomentKind, type SkyStar } from './render/Field';
+import { turnDelay } from './render/moment';
 import { createAmbience, type Ambience } from './audio/ambience';
 
 /**
@@ -107,6 +117,15 @@ const ANNOUNCE_SECONDS = 5;
 
 /** How long letting a star go is a moment, for the parts of the view that wait on it. */
 const RELEASE_SECONDS = 9;
+/**
+ * A promotion this soon after the last one gets the brief moment. Late in a career a small
+ * star can climb the whole ladder in a couple of minutes, and seven seconds of held breath at
+ * every rung would make the screen a light show.
+ */
+const BRIEF_WITHIN = 45;
+/** How long the view says a moment is still happening after its turn, or after an arrival. */
+const MOMENT_AFTER_TURN = 5;
+const ARRIVAL_SECONDS = 7;
 /** More than this unlocking at once is summarised rather than queued one by one. */
 const ANNOUNCE_BATCH_LIMIT = 2;
 /** A gap larger than this is treated as an absence and credited through the offline path. */
@@ -283,6 +302,15 @@ export interface View {
   /** What the stars in your sky multiply all mass by, e.g. "x1.12". */
   skyBonus: string;
 
+  /**
+   * The moment happening now, if any: a promotion (or the brief one, or First Light) from its
+   * gather to a few seconds past its turn, or a released star arriving in your sky. The page
+   * dims the caption through First Light's dark, and the browser tests wait on it.
+   */
+  moment: MomentKind | 'arrival' | '';
+  /** Before a promotion's turn, or after it. */
+  momentPhase: 'gather' | 'after' | '';
+
   /** Set when something is unlocked; clears itself after a few seconds. */
   announceEyebrow: string;
   announceTitle: string;
@@ -373,6 +401,8 @@ function emptyView(): View {
     sky: [],
     skyBonus: 'x1.00',
     stages: [],
+    moment: '',
+    momentPhase: '',
     announceEyebrow: '',
     announceTitle: '',
     announceBody: '',
@@ -438,6 +468,16 @@ function createGame() {
   let messageTimer = 0;
   let announceTimer = 0;
   const announcements: Array<{ eyebrow: string; title: string; body: string }> = [];
+  /**
+   * A promotion being shown as a moment. Until its turn the field, the caption and the drone
+   * all stay on the stage it is leaving, so the new body, its name and the bell arrive
+   * together, when the field is stillest.
+   */
+  let pending: { from: number; to: number; kind: MomentKind; turnIn: number } | null = null;
+  /** `playTime` the last promotion moment began. */
+  let lastMomentAt = -Infinity;
+  /** Seconds until `view.moment` clears. */
+  let momentTimer = 0;
   /** How many unlocked achievements have already been announced. */
   let achievementsAnnounced = 0;
 
@@ -558,6 +598,77 @@ function createGame() {
     return views;
   }
 
+  // ---------------------------------------------------------------- moments
+
+  /** The stage the field, the caption and the drone show: the old one until a moment turns. */
+  function shownStage(): number {
+    return pending ? pending.from : stageIndexFor(state.totalMassEver);
+  }
+
+  /** A promotion was crossed: make it a moment, or say it at once if nobody is watching. */
+  function beginMoment(from: number, to: number): void {
+    if (pending) {
+      const becomesIgnition = pending.kind !== 'ignition' && pending.from < IGNITION_STAGE && to >= IGNITION_STAGE;
+      if (!becomesIgnition) {
+        // Another before the last has turned: the turn shows this one instead.
+        pending.to = to;
+        return;
+      }
+      // The climb ran on into ignition before the last one turned. That is First Light, which
+      // happens once a run, so it starts again as one rather than being folded into a bell.
+      from = pending.from;
+      pending = null;
+    }
+    const ignition = from < IGNITION_STAGE && to >= IGNITION_STAGE;
+    const kind: MomentKind = ignition ? 'ignition' : state.playTime - lastMomentAt < BRIEF_WITHIN ? 'brief' : 'promotion';
+    lastMomentAt = state.playTime;
+    const watched = field !== null && !state.settings.reducedMotion && document.visibilityState === 'visible';
+    if (!watched) {
+      turn(kind, to);
+      return;
+    }
+    const stage = stageAt(to);
+    field?.promote({ kind, colour: ignition ? stage.look.core : stage.look.particle });
+    ambience?.hush(turnDelay(kind));
+    pending = { from, to, kind, turnIn: turnDelay(kind) };
+    view.moment = kind;
+    view.momentPhase = 'gather';
+    momentTimer = 0;
+  }
+
+  /** The turn: the new body, its name, and the bell — or, at First Light, the chord. */
+  function turn(kind: MomentKind, to: number): void {
+    pending = null;
+    const stage = stageAt(to);
+    // The field and the drone first, so the chord is struck in the new key.
+    refreshField();
+    if (kind === 'ignition') ambience?.ignite();
+    else ambience?.bell();
+    announcements.unshift({ eyebrow: kind === 'ignition' ? 'First light' : 'You are now', title: stage.name, body: stage.blurb });
+    showNextAnnouncement();
+    refreshView();
+    view.moment = kind;
+    view.momentPhase = 'after';
+    momentTimer = MOMENT_AFTER_TURN;
+  }
+
+  /** A released star has reached its place in your sky. */
+  function arrived(): void {
+    ambience?.chime();
+    if (pending) return;
+    view.moment = 'arrival';
+    view.momentPhase = 'after';
+    momentTimer = ARRIVAL_SECONDS;
+  }
+
+  /** Forget any moment in flight: the run it belonged to is gone. */
+  function clearMoment(): void {
+    pending = null;
+    momentTimer = 0;
+    view.moment = '';
+    view.momentPhase = '';
+  }
+
   // ---------------------------------------------------------------- the view
 
   function refreshView(): void {
@@ -572,6 +683,16 @@ function createGame() {
     view.massPerSecond = format(rates.massPerSecond, notation);
 
     const progress = stageProgress(state.totalMassEver);
+
+    // Announce a promotion once, as a moment. If several were crossed at once only the highest
+    // is worth saying, and a long absence says it in its own dialog instead. First, so that
+    // everything below already knows whether a moment is holding the old stage.
+    if (progress.index > state.stageSeen) {
+      const from = state.stageSeen;
+      state.stageSeen = progress.index;
+      beginMoment(from, progress.index);
+    }
+
     view.stageName = progress.stage.name;
     view.stageAnalogue = progress.stage.analogue;
     view.stageFraction = progress.fraction;
@@ -619,6 +740,16 @@ function createGame() {
       const here = from && from.gt(0) ? state.totalMassEver.log10() - from.log10() : 0;
       view.hairline = span > 0 ? Math.max(0, Math.min(1, here / span)) : 1;
       view.captionNext = eta.finished ? `Finished ${eta.finished}` : 'Finishing';
+    }
+
+    // Through a moment's gather the caption holds the stage being left, its line drawn full
+    // and nothing said after it: the name changes at the turn, with the body.
+    if (pending) {
+      const leaving = stageAt(pending.from);
+      view.stageName = leaving.name;
+      view.accent = accentOf(leaving.look.core);
+      view.hairline = 1;
+      view.captionNext = '';
     }
 
     // --- letting go ----------------------------------------------------------------------
@@ -687,14 +818,6 @@ function createGame() {
       reached: stage.threshold !== null && index <= progress.index,
       current: index === progress.index,
     }));
-
-    // Announce a promotion once. If several were crossed at once — a long absence — only the
-    // highest is worth saying.
-    if (progress.index > state.stageSeen) {
-      state.stageSeen = progress.index;
-      ambience?.bell();
-      announce('You are now', progress.stage.name, progress.stage.blurb);
-    }
 
     view.spawnRate = rates.spawnRate.toFixed(1);
     view.captureFraction = `${(rates.captureFraction * 100).toFixed(1)}%`;
@@ -858,7 +981,7 @@ function createGame() {
   function refreshField(): void {
     if (!field) return;
     const rates = deriveRates(state);
-    const { look } = stageAt(stageIndexFor(state.totalMassEver));
+    const { look } = stageAt(shownStage());
 
     // What kind of cloud it is changes what falls in, and only that: an icy cloud is a fine
     // pale snow, a ferrous one is dark and heavy, a turning one swings round before it drops.
@@ -914,7 +1037,7 @@ function createGame() {
   /** The drone follows what is in the middle of the screen, and all but stops between stars. */
   function refreshSound(): void {
     if (!ambience) return;
-    const stage = stageIndexFor(state.totalMassEver);
+    const stage = shownStage();
     const body = stageAt(stage).look.body;
     ambience.setState({ stage, luminous: body === 'star' || body === 'ember', present: state.cloud !== null });
   }
@@ -930,6 +1053,8 @@ function createGame() {
         y: star.y,
         colour: stage.look.core,
         heat: Math.max(0, STAGES.filter((st) => st.spectral).findIndex((st) => st.id === stage.id)),
+        name: star.name,
+        className: stage.name,
       };
     });
   }
@@ -965,6 +1090,17 @@ function createGame() {
     }
 
     const dt = Math.max(0, Math.min(gap, 1));
+
+    if (pending) {
+      pending.turnIn -= dt;
+      if (pending.turnIn <= 0) turn(pending.kind, pending.to);
+    } else if (momentTimer > 0) {
+      momentTimer -= dt;
+      if (momentTimer <= 0) {
+        view.moment = '';
+        view.momentPhase = '';
+      }
+    }
 
     uiTimer -= dt;
     if (uiTimer <= 0) {
@@ -1009,7 +1145,7 @@ function createGame() {
     refreshView();
 
     try {
-      field = await createField(fieldParent, {});
+      field = await createField(fieldParent, { onArrive: arrived });
       refreshScene();
       refreshField();
     } catch (error) {
@@ -1085,6 +1221,7 @@ function createGame() {
     release(): void {
       const done = release(state, Date.now());
       if (!done) return;
+      clearMoment();
       releasingUntil = state.playTime + RELEASE_SECONDS;
       // The record is in the sky before the light that carries it there sets off, so the
       // field knows where it is going; the field keeps it dark until it arrives.
@@ -1178,6 +1315,7 @@ function createGame() {
       try {
         state = importSave(text);
         applyOffline(state);
+        clearMoment();
         ambience?.setVolume(state.settings.volume);
         ambience?.setEnabled(state.settings.sound);
         save();
@@ -1198,6 +1336,7 @@ function createGame() {
       state = initialState();
       state.settings = settings;
       accumulator = 0;
+      clearMoment();
       save();
       refreshView();
       refreshScene();

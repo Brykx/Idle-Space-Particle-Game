@@ -59,6 +59,12 @@ export interface Voice {
   note(at?: number): void;
   /** Something changed. */
   bell(at?: number): void;
+  /** The drone draws in for `seconds`, as the field holds still before a promotion, and returns. */
+  hush(seconds: number, at?: number): void;
+  /** First Light: a slow, rolled chord in the new key, and the drone coming back up under it. */
+  chord(at?: number): void;
+  /** A star arriving in your sky: two soft high notes. */
+  chime(at?: number): void;
   stop(): void;
 }
 
@@ -85,9 +91,13 @@ export function buildVoice(ctx: BaseAudioContext, destination: AudioNode): Voice
   filter.Q.value = 0.6;
   const droneGain = ctx.createGain();
   droneGain.gain.value = 0;
-  filter.connect(droneGain);
-  droneGain.connect(master);
-  droneGain.connect(reverb);
+  // A second gain after the first, so a moment can draw the drone in and let it out again
+  // without fighting `setState` over the same parameter.
+  const breath = ctx.createGain();
+  breath.gain.value = 1;
+  filter.connect(droneGain).connect(breath);
+  breath.connect(master);
+  breath.connect(reverb);
 
   // Three partials, each a pair slightly apart so they beat slowly against each other: the
   // movement in a drone that keeps it from sounding like a test tone.
@@ -174,6 +184,28 @@ export function buildVoice(ctx: BaseAudioContext, destination: AudioNode): Voice
       strike(root * 4, [1, 2.76, 5.4, 8.93], 5.5, 0.11, at);
     },
 
+    hush(seconds, at = ctx.currentTime): void {
+      breath.gain.cancelScheduledValues(at);
+      breath.gain.setValueAtTime(breath.gain.value, at);
+      breath.gain.setTargetAtTime(0.18, at, Math.max(0.2, seconds * 0.3));
+      breath.gain.setTargetAtTime(1, at + seconds, 1.4);
+    },
+
+    chord(at = ctx.currentTime): void {
+      // Harmonic partials this time, not a bell's: a major chord spread over three octaves,
+      // rolled upwards from the bottom like light coming up. The drone returns under it.
+      const tones = [2, 3, 4, 5, 6, 8];
+      tones.forEach((ratio, i) => strike(root * ratio, [1, 2.0, 3.0], 7.5 - i * 0.4, 0.075 / (1 + i * 0.18), at + i * 0.16));
+      breath.gain.cancelScheduledValues(at);
+      breath.gain.setValueAtTime(breath.gain.value, at);
+      breath.gain.setTargetAtTime(1, at, 0.8);
+    },
+
+    chime(at = ctx.currentTime): void {
+      strike(root * 6, [1, 2.76], 4.2, 0.05, at);
+      strike(root * 8, [1, 2.76], 5.2, 0.045, at + 0.22);
+    },
+
     stop(): void {
       for (const p of partials) p.osc.stop();
       lfo.stop();
@@ -191,6 +223,11 @@ export interface Ambience {
   setVolume(volume: number): void;
   setState(state: DroneState): void;
   bell(): void;
+  hush(seconds: number): void;
+  /** First Light. */
+  ignite(): void;
+  /** A star arriving in your sky. */
+  chime(): void;
   /** Browsers only start audio from a gesture; call this from one. */
   unlock(): void;
   destroy(): void;
@@ -264,6 +301,18 @@ export function createAmbience(): Ambience {
       if (enabled && ctx?.state === 'running') voice?.bell();
     },
 
+    hush(seconds: number): void {
+      if (enabled && ctx?.state === 'running') voice?.hush(seconds);
+    },
+
+    ignite(): void {
+      if (enabled && ctx?.state === 'running') voice?.chord();
+    },
+
+    chime(): void {
+      if (enabled && ctx?.state === 'running') voice?.chime();
+    },
+
     unlock(): void {
       if (!enabled) return;
       ensure();
@@ -294,6 +343,9 @@ export async function renderSample(seconds = 4): Promise<{ peak: number; rms: nu
   voice.setLevel(1, 0);
   voice.note(0.6);
   voice.bell(1.2);
+  voice.hush(1.2, 1.6);
+  voice.chord(2.8);
+  voice.chime(3.4);
   const buffer = await ctx.startRendering();
 
   let peak = 0;

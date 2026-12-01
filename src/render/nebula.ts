@@ -128,3 +128,73 @@ export function hueColour(hue: number, saturation = 0.42, lightness = 0.56): num
   const to = (v: number) => Math.round((v + m) * 255);
   return (to(r) << 16) | (to(g) << 8) | to(b);
 }
+
+/**
+ * A soft ring: the wave that leaves the body at a promotion, the light front of First Light,
+ * the ripple round a new star arriving in your sky. The peak sits at 112 of the texture's 128
+ * pixels of radius, so a sprite of scale `s` draws a ring of radius `112 * s`.
+ */
+export const RING_RADIUS = 112;
+
+export function makeRing(width = 0.035): Texture {
+  const canvas = document.createElement('canvas');
+  canvas.width = SIZE;
+  canvas.height = SIZE;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return Texture.WHITE;
+
+  const image = ctx.createImageData(SIZE, SIZE);
+  const peak = RING_RADIUS / (SIZE / 2);
+  for (let y = 0; y < SIZE; y++) {
+    for (let x = 0; x < SIZE; x++) {
+      const r = Math.hypot(x / SIZE - 0.5, y / SIZE - 0.5) * 2;
+      const a = Math.exp(-Math.pow((r - peak) / width, 2));
+      const at = (y * SIZE + x) * 4;
+      image.data[at] = 255;
+      image.data[at + 1] = 255;
+      image.data[at + 2] = 255;
+      image.data[at + 3] = Math.round(Math.min(1, a) * 255);
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  return Texture.from(canvas);
+}
+
+/**
+ * Glare: a hot point with long soft wings, the way a bright light looks through an eye. The
+ * halo's glow has a shoulder, which is invisible small and shows as the rim of a disc when it
+ * is drawn large and bright; this has no edge anywhere, so it can be the flash of a star
+ * catching fire, or the light behind First Light's front, at any size.
+ */
+export function makeGlare(): Texture {
+  const canvas = document.createElement('canvas');
+  canvas.width = SIZE;
+  canvas.height = SIZE;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return Texture.WHITE;
+
+  const image = ctx.createImageData(SIZE, SIZE);
+  // Dithered. The wings fall so gently that each step of eight-bit alpha spans several pixels,
+  // and drawn three or four times its size over a dark screen every step shows as a ring. A
+  // little noise below one step breaks the rings up into nothing the eye can find.
+  let seed = 0x6d2b79f5;
+  const noise = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296 - 0.5;
+  };
+  for (let y = 0; y < SIZE; y++) {
+    for (let x = 0; x < SIZE; x++) {
+      const r = Math.min(1, Math.hypot(x / SIZE - 0.5, y / SIZE - 0.5) * 2);
+      const point = 1 / (1 + Math.pow(r / 0.05, 2));
+      const wings = Math.exp(-Math.pow(r / 0.45, 2));
+      const a = (0.75 * point + 0.25 * wings) * Math.pow(1 - r * r, 2);
+      const at = (y * SIZE + x) * 4;
+      image.data[at] = 255;
+      image.data[at + 1] = 255;
+      image.data[at + 2] = 255;
+      image.data[at + 3] = a <= 0 ? 0 : Math.max(0, Math.min(255, Math.round(Math.min(1, a) * 255 + noise())));
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  return Texture.from(canvas);
+}

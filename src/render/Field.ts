@@ -12,11 +12,13 @@ import { DEFAULT_TUNING, ParticlePool, type FieldGeometry } from './pool';
 import { LUMINOUS, makeSceneTextures } from './textures';
 import { createSky, type SkyStar } from './sky';
 import { createRelease, type ReleaseSpec } from './release';
-import { hueColour, makeNebula, makeShell } from './nebula';
+import { hueColour, makeGlare, makeNebula, makeRing, makeShell, RING_RADIUS } from './nebula';
+import { Moment, QUIET, type MomentKind } from './moment';
 import type { BodyKind, GrainKind } from '../sim/stages';
 
 export type { SkyStar } from './sky';
 export type { ReleaseSpec } from './release';
+export type { MomentKind } from './moment';
 
 /**
  * The particle field — the only file in the project that imports Pixi.
@@ -76,6 +78,12 @@ export interface FieldHandle {
   setCloud(cloud: { seed: number; hue: number } | null): void;
   /** Let a star go: its shell or its supernova, and its light rising to its place. */
   release(spec: ReleaseSpec): void;
+  /**
+   * A promotion is beginning. The field slows and holds still, and at the turn — when the
+   * game shows the new body, `turnDelay(kind)` seconds from now — a wave leaves the body and
+   * crosses the field. `colour` is the wave's, or First Light's.
+   */
+  promote(spec: { kind: MomentKind; colour: number }): void;
   destroy(): void;
 }
 
@@ -100,6 +108,26 @@ const OCCLUDER_RADIUS = 512;
 
 /** Where the light comes from on every rock sprite: the upper left, as on every body. */
 const SPRITE_LIGHT_ANGLE = Math.atan2(-0.58, -0.52);
+
+/**
+ * The bodies that light the rocks around them. A brown dwarf glows, but far too dimly to
+ * light anything: the first body that does is the one First Light makes, and the rocks turn
+ * to it as its light reaches them.
+ */
+const LIGHTS_FIELD: ReadonlySet<BodyKind> = new Set<BodyKind>(['star', 'remnant']);
+
+/** How soft the edge of a moving front is, in pixels of the plane. */
+const FRONT_SOFT = 110;
+/** How far either side of a promotion's wave it reaches, and how hard it pulls, per second. */
+const WAVE_BAND = 48;
+const WAVE_PULL = 340;
+/** First Light pushes instead: the new star's light easing the dust back a little. */
+const LIGHT_PUSH = 160;
+
+/** An angle wrapped into -π..π, so a rock turning to the light takes the short way round. */
+function wrapAngle(a: number): number {
+  return a - Math.PI * 2 * Math.round(a / (Math.PI * 2));
+}
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
@@ -172,6 +200,8 @@ const TRAIL_MAX_STRETCH = 5;
 export interface FieldOptions {
   /** Called when the player touches the field. It pays nothing; it is a toy. */
   onStir?: () => void;
+  /** Called when a released star reaches its place in the sky. */
+  onArrive?: () => void;
 }
 
 export async function createField(parent: HTMLElement, options: FieldOptions): Promise<FieldHandle> {
@@ -194,7 +224,7 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
   const glow = textures.glow;
 
   // --- scene graph -------------------------------------------------------------------
-  const sky = createSky({ star: textures.particles.star, glow });
+  const sky = createSky({ star: textures.particles.star, glow, ring: makeRing(0.03) });
   const release = createRelease({ glow, star: textures.particles.star, shell: makeShell() });
 
   /** The cloud this run condenses from. Behind the field, in front of the sky. */
@@ -274,9 +304,25 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
   // showing through the soft edge of the limb.
   occluder.circle(0, 0, OCCLUDER_RADIUS).fill(0x000000);
 
-  app.stage.addChild(sky.view, nebula, field, halo, corePrevious, core, occluder);
+  /**
+   * The moments: the wave a promotion sends across the field, which lies in the plane and is
+   * squashed with it; the light filling the field behind First Light's front; and, over the
+   * body, the pinpoint in the dark and the flash when it catches.
+   */
+  const glare = makeGlare();
+  const wave = new Sprite(makeRing(0.05));
+  const flood = new Sprite(glare);
+  const spark = new Sprite(glare);
+  const flare = new Sprite(glare);
+  for (const sprite of [wave, flood, spark, flare]) {
+    sprite.anchor.set(0.5);
+    sprite.blendMode = 'add';
+    sprite.visible = false;
+  }
+
+  app.stage.addChild(sky.view, nebula, field, flood, wave, halo, corePrevious, core, occluder);
   if (bodies) app.stage.addChild(bodies.view);
-  app.stage.addChild(release.view, fieldFront, effects);
+  app.stage.addChild(spark, flare, release.view, fieldFront, effects, sky.overlay);
 
   // --- state -------------------------------------------------------------------------
   const tuning = { ...DEFAULT_TUNING };
@@ -372,6 +418,14 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
 
   /** The record a release is carrying to its place, while it is in flight. */
   let releasingStar: number | null = null;
+
+  /** The promotion happening now, if one is. */
+  let moment: Moment | null = null;
+  let momentColour = 0xffffff;
+  /** How much of the cloud is drawn, before First Light takes any of it away. */
+  let nebulaLevel = 0;
+  /** Wall time, for the few things that must not slow down when the field does. */
+  let clock = 0;
 
   const rings: Array<{ gfx: Graphics; life: number }> = [];
   for (let i = 0; i < 4; i++) {
@@ -505,8 +559,20 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
   }
 
   // --- frame -------------------------------------------------------------------------
-  function frame(dt: number): void {
-    time += dt;
+  /**
+   * One frame. `dt` is capped hard, so a slow frame cannot teleport anything through the core;
+   * `wallDt` is capped loosely and keeps a moment on the same clock as the game, which turns
+   * it by wall time. On a renderer managing a few frames a second the two differ by a lot,
+   * and a moment timed on `dt` would still be gathering when the game showed the new body.
+   */
+  function frame(dt: number, wallDt: number): void {
+    clock += wallDt;
+    // A moment changes the field's own pace: everything that moves, moves on `fieldDt`. The
+    // body's surface churns on it too, so in the stillness even the star holds its breath.
+    const m = moment ? moment.advance(wallDt) : QUIET;
+    if (moment?.done) moment = null;
+    const fieldDt = dt * m.speed;
+    time += fieldDt;
 
     // Ease everything the stage controls, rather than snapping to it.
     const k = 1 - Math.exp(-MORPH_RATE * dt);
@@ -541,7 +607,9 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     // next run's first speck of dust fades in.
     presence += ((rates.present ? 1 : 0) - presence) * (1 - Math.exp(-0.8 * dt));
     sky.frame(dt, rates.reducedMotion);
-    nebula.alpha += (nebulaTarget * Math.sqrt(Math.max(0, rates.density)) - nebula.alpha) * (1 - Math.exp(-0.4 * dt));
+    nebulaLevel += (nebulaTarget * Math.sqrt(Math.max(0, rates.density)) - nebulaLevel) * (1 - Math.exp(-0.4 * dt));
+    nebula.alpha = nebulaLevel * (1 - m.dim);
+    sky.setDim(m.dim);
 
     // A trail is motion, so reduced motion takes it to nothing — one factor, not a branch.
     const trail = rates.reducedMotion ? 0 : 1;
@@ -554,8 +622,16 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     // Never inside the core itself, whatever a stage asks for.
     geo.spawnRadius = Math.max(geo.coreRadius * 2.5, geo.viewRadius * shown.width);
 
-    pool.emit(dt, emission, geo, tuning, rates.captureFraction);
-    pool.update(dt, geo, tuning, pulseStrength);
+    pool.emit(fieldDt, emission, geo, tuning, rates.captureFraction);
+    pool.update(fieldDt, geo, tuning, pulseStrength);
+
+    // The front of a moment: a promotion's wave of gravity, or First Light's light. In the
+    // plane, like the pool. A wave pulls what it passes a little further in; light pushes.
+    const frontRadius = m.front === null ? -1 : lerp(geo.coreRadius, geo.viewRadius, m.front);
+    if (m.front !== null && m.frontAlpha > 0.01) {
+      const strength = (m.frontLights ? -LIGHT_PUSH : WAVE_PULL) * dt * m.frontAlpha;
+      pool.tug(geo.centreX, geo.centreY, frontRadius, WAVE_BAND, strength);
+    }
 
     const absorbed = pool.drainAbsorbed();
     if (dt > 0) feeding += (absorbed / dt - feeding) * (1 - Math.exp(-dt / FEEDING_SMOOTHING));
@@ -574,7 +650,11 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     // face-on, which is the one stage of the field that was already right.
     const crossing = shown.tilt > 0.08 ? geo.coreRadius * 1.35 : 0;
     let frontUsed = 0;
-    const luminousCore = LUMINOUS.has(shownBody) && presence > 0.5;
+    // Whether the rocks are lit by the core, from 0 to 1. First Light decides it per rock, by
+    // which side of its front the rock is on; otherwise the body does.
+    const coreLight = LIGHTS_FIELD.has(shownBody) && presence > 0.5 ? 1 : 0;
+    // Only First Light darkens the field, and only outside its front.
+    const shading = m.dim > 0.001 || m.frontLights;
 
     const n = pool.capacity;
     for (let i = 0; i < n; i++) {
@@ -592,7 +672,18 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       sprite.tint = particleTint;
 
       const s = (pool.size[i] as number) * 0.035 * shown.particleSize;
-      const alpha = pool.alpha[i] as number;
+      let alpha = pool.alpha[i] as number;
+      let lit = coreLight;
+      if (shading) {
+        let inside = 0;
+        if (frontRadius >= 0) {
+          const px = (pool.x[i] as number) - geo.centreX;
+          const py = (pool.y[i] as number) - geo.centreY;
+          inside = Math.max(0, Math.min(1, (frontRadius - Math.sqrt(px * px + py * py)) / FRONT_SOFT + 0.5));
+        }
+        alpha *= 1 - m.dim * (1 - inside);
+        if (m.frontLights) lit = inside;
+      }
 
       if (trail === 0) {
         sprite.rotation = 0;
@@ -611,9 +702,13 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
         // rock turned its sunlit side with it. Around a dark body every rock keeps the light
         // where the body has it, upper left; around a star the star *is* the light, so each
         // rock turns its lit side towards the core.
-        sprite.rotation = luminousCore
-          ? Math.atan2(geo.centreY - sprite.y, geo.centreX - sprite.x) - SPRITE_LIGHT_ANGLE
-          : 0;
+        //
+        // At First Light that turn happens while you watch: each rock swings its lit side
+        // round to the new star as the light reaches it, the short way.
+        sprite.rotation =
+          lit <= 0
+            ? 0
+            : wrapAngle(Math.atan2(geo.centreY - sprite.y, geo.centreX - sprite.x) - SPRITE_LIGHT_ANGLE) * lit;
         sprite.scaleX = s;
         sprite.scaleY = s;
         sprite.alpha = alpha;
@@ -630,8 +725,10 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       // smears across many times its own width while a heavier grain barely elongates, so
       // the stretch is divided by how large the stage draws its particles.
       const stretchScale = 1 / Math.max(0.55, shown.particleSize);
+      // A streak is how far a grain moves while the eye looks, so in the stillness of a moment,
+      // when everything barely moves, the streaks shorten to points.
       const stretch =
-        1 + Math.min(TRAIL_MAX_STRETCH, (speed / TRAIL_SPEED_REF) * trail * stretchScale);
+        1 + Math.min(TRAIL_MAX_STRETCH, ((speed * m.speed) / TRAIL_SPEED_REF) * trail * stretchScale);
 
       sprite.rotation = Math.atan2(vy, vx);
       sprite.scaleX = s * stretch;
@@ -663,8 +760,9 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       shownBody = rates.body;
       bodyBlend = 0;
     }
-    // Slow: a promotion is something you watch happen, not a palette swap.
-    bodyBlend = Math.min(1, bodyBlend + dt * BODY_BLEND_RATE);
+    // Slow: a promotion is something you watch happen, not a palette swap. First Light is
+    // quicker, because the old body has already gone out in the dark before the new one comes.
+    bodyBlend = Math.min(1, bodyBlend + dt * BODY_BLEND_RATE * m.blendRate);
 
     if (rates.grain !== shownGrain) {
       shownGrain = rates.grain;
@@ -704,7 +802,7 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       const body: Omit<BodyState, 'alpha'> = {
         radius,
         tint: coreTint,
-        flash: warmth * 0.35,
+        flash: warmth * 0.35 + m.bodyGlow,
         time: rates.reducedMotion ? 0 : time,
       };
 
@@ -713,9 +811,9 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       bodies.begin();
       if (presence > 0.01) {
         if (previousBody !== shownBody && bodyBlend < 1) {
-          bodies.show(previousBody, { ...body, alpha: (1 - bodyBlend) * presence }, 0);
+          bodies.show(previousBody, { ...body, alpha: (1 - bodyBlend) * presence * m.previousLevel }, 0);
         }
-        bodies.show(shownBody, { ...body, alpha: bodyBlend * presence }, 1);
+        bodies.show(shownBody, { ...body, alpha: bodyBlend * presence * m.bodyLevel }, 1);
       }
       bodies.end();
 
@@ -730,8 +828,8 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       core.tint = luminous
         ? mixColour(coreTint, 0xffffff, 0.3 + warmth * 0.15)
         : mixColour(coreTint, 0xffffff, warmth * 0.08);
-      core.alpha = (luminous ? 0.85 + warmth * 0.1 : bodyBlend) * presence;
-      corePrevious.alpha = (1 - bodyBlend) * presence;
+      core.alpha = (luminous ? 0.85 + warmth * 0.1 : bodyBlend) * presence * m.bodyLevel;
+      corePrevious.alpha = (1 - bodyBlend) * presence * m.previousLevel;
     }
 
     // The halo is light, so it belongs to bodies that emit it. A rock gets a hint of dust.
@@ -739,8 +837,11 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     // bloom for them, and most of it would be a second glow on top of a better one.
     const bloom = bodies ? 0.4 : 1;
     halo.scale.set(coreScale * (luminous ? 1.7 : 1.1));
-    halo.alpha = (luminous ? 0.16 + warmth * 0.08 + shown.scale * 0.12 : 0.05 + warmth * 0.05) * bloom * presence;
+    halo.alpha =
+      (luminous ? 0.16 + warmth * 0.08 + shown.scale * 0.12 : 0.05 + warmth * 0.05) * bloom * presence * m.bodyLevel;
     halo.tint = particleTint;
+
+    drawMoment(m, frontRadius, squash);
 
     if (release.running) {
       release.frame(
@@ -749,8 +850,11 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
         Math.min(app.screen.width, app.screen.height) / 2,
         releasingStar === null ? null : sky.screenPositionOf(releasingStar),
         () => {
-          sky.hold(null);
+          const arrived = releasingStar;
           releasingStar = null;
+          if (arrived === null) sky.hold(null);
+          else sky.welcome(arrived);
+          options.onArrive?.();
         },
       );
     }
@@ -768,16 +872,64 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     }
   }
 
+  /** The visible parts of a moment: its wave or front, and First Light's spark and flash. */
+  function drawMoment(m: typeof QUIET, frontRadius: number, squash: number): void {
+    const kind = moment?.kind;
+
+    wave.visible = m.front !== null && m.frontAlpha > 0.004;
+    if (wave.visible) {
+      const strength = kind === 'ignition' ? 0.55 : kind === 'brief' ? 0.2 : 0.32;
+      wave.position.set(geo.centreX, geo.centreY);
+      wave.scale.set(frontRadius / RING_RADIUS, (frontRadius * squash) / RING_RADIUS);
+      wave.tint = momentColour;
+      wave.alpha = strength * m.frontAlpha;
+    }
+
+    // The light behind First Light's front: the whole disc it has crossed, brightest nearest
+    // the star and fading as it spreads.
+    flood.visible = m.frontLights && m.front !== null && m.frontAlpha > 0.004;
+    if (flood.visible) {
+      flood.position.set(geo.centreX, geo.centreY);
+      const r = (frontRadius * 1.6) / 128;
+      flood.scale.set(r, r * squash);
+      flood.tint = momentColour;
+      flood.alpha = 0.6 * m.frontAlpha;
+    }
+
+    // The pinpoint: small, and not quite steady.
+    spark.visible = m.spark > 0.003;
+    if (spark.visible) {
+      const flicker = 1 + 0.12 * Math.sin(clock * 7.3) * Math.sin(clock * 2.9);
+      spark.position.set(geo.centreX, geo.centreY);
+      spark.scale.set((0.2 + 0.25 * m.spark) * flicker);
+      spark.tint = 0xfff1dc;
+      spark.alpha = Math.min(1, m.spark * 1.2);
+    }
+
+    // The catch: the whole centre goes white and the light spreads as it fades.
+    flare.visible = m.flare > 0.003;
+    if (flare.visible) {
+      flare.position.set(geo.centreX, geo.centreY);
+      flare.scale.set((geo.coreRadius * (7 + 6 * (1 - m.flare))) / 128);
+      flare.tint = mixColour(momentColour, 0xffffff, 0.6);
+      flare.alpha = Math.min(1, 1.4 * m.flare);
+    }
+  }
+
   app.ticker.add((ticker) => {
     // Clamp: a backgrounded tab returns one enormous delta, which would teleport everything
     // through the core in a single step.
-    frame(Math.min(ticker.deltaMS / 1000, 0.05));
+    const seconds = ticker.deltaMS / 1000;
+    frame(Math.min(seconds, 0.05), Math.min(seconds, 0.25));
   });
 
   return {
     setRates(next: FieldRates): void {
       const budgetChanged = next.budget !== rates.budget;
       const motionChanged = next.reducedMotion !== rates.reducedMotion;
+      // The game shows the new body by its own clock; the wave leaves when it does.
+      if (moment && (next.body !== rates.body || next.coreColour !== rates.coreColour)) moment.turnNow();
+      if (next.reducedMotion) moment = null;
       rates = next;
       if (budgetChanged) rebuildPool(next.budget);
       if (motionChanged) layout();
@@ -804,6 +956,8 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     },
 
     release(spec: ReleaseSpec): void {
+      // Whatever moment the field was in belonged to the star that is leaving.
+      moment = null;
       if (rates.reducedMotion) {
         sky.hold(null);
         return;
@@ -817,6 +971,12 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       // a supernova. The particles already falling are the last of the cloud.
       pool.kick(geo, spec.fate === 'supernova' ? -360 : spec.fate === 'nebula' ? -90 : 0);
       pulseStrength = 1;
+    },
+
+    promote(spec: { kind: MomentKind; colour: number }): void {
+      if (rates.reducedMotion) return;
+      moment = new Moment(spec.kind);
+      momentColour = spec.colour;
     },
 
     destroy(): void {

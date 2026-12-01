@@ -23,9 +23,13 @@
     {/if}
   </button>
 
-  <div class="hairline" aria-hidden="true">
-    <div class="drawn" style="width: {(view.hairline * 100).toFixed(2)}%"></div>
-  </div>
+  <!-- Keyed on the stage, so a promotion draws a new line rather than rewinding the old one
+       from full to empty. -->
+  {#key view.stageName}
+    <div class="hairline" aria-hidden="true">
+      <div class="drawn" style="width: {(view.hairline * 100).toFixed(2)}%"></div>
+    </div>
+  {/key}
 
   <p class="next">{view.captionNext}</p>
 
