@@ -216,6 +216,14 @@ and this is that sentence taken literally.
   at the centre. Then it catches: a white-hot flash, the newborn star overbright and settling
   to its colour, and a front of light crossing the field. Every rock it passes turns its lit
   side to the core, because from that moment the core is what lights it.
+- **Three more promotions carry a signature, because there the physics is the event.**
+  *Rounded Off*: the asteroid's seams start to glow in the stillness, and at the turn its own
+  gravity pulls it round, molten; the protoplanet comes in over it still glowing along the
+  same seams, and cools. *The swallow*: a planet starts keeping its hydrogen, and a banded
+  envelope gathers round it, thickest at the limb, the oceans showing through until it closes.
+  *A change of class*: a star's new temperature comes up from the middle of its disc and
+  spreads to the limb. And the step past eight solar masses, after which a star can only end
+  in a supernova, rings a heavier bell.
 - **A new star arrives in your sky.** When the light reaches its place it flares, a ring opens
   round it, its name and class fade in beside it, and a ripple brightens the rest of your
   stars outwards from it, nearest first.
@@ -246,6 +254,10 @@ All of the above is built. Where the build differs from the plan, the build won:
   a short version of the same breath, so a late career's quick climb is not a light show.
 - **Rocks are lit by stars, not by a brown dwarf.** A brown dwarf glows, but far too dimly to
   light anything; the first body that lights the field is the one First Light makes.
+- **A body keeps its own colour as it dissolves.** Both sides of a promotion used to take the
+  new stage's colour as it eased in, so a planet turned orange under its own envelope. And
+  where two solid bodies hand over, the old one stays whole underneath the new rather than
+  both fading to half, which let the sky show through the middle of the screen.
 
 ## 5. Deliberately not done
 

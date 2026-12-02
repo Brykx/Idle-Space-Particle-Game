@@ -32,6 +32,18 @@ export interface BodyState {
   flash: number;
   /** Seconds. Frozen when the player has asked for reduced motion. */
   time: number;
+  // The signature moments, each read by one kind only. Left out, each is at rest: a rock as
+  // lumpy and cold as ever, a whole gas giant, a star one colour all over.
+
+  /** Rock: 0 lumpy to 1 round, and the heat glowing in its seams as it slumps. */
+  round?: number;
+  heat?: number;
+  /** Gas: how far the envelope has gathered, 0..1, and the planet's radius inside it, in body radii. */
+  envelope?: number;
+  inner?: number;
+  /** Star: how far a new class's temperature has spread, 0..1, and the colour it is replacing. */
+  sweep?: number;
+  from?: number;
 }
 
 export interface Bodies {
@@ -49,6 +61,7 @@ interface Entry {
   mesh: Mesh<MeshGeometry, Shader>;
   uniforms: Record<string, unknown>;
   tint: Float32Array;
+  from: Float32Array;
   extent: number;
   shader: Shader;
   geometry: MeshGeometry;
@@ -77,6 +90,12 @@ function build(kind: BodyKind): Entry {
     uExtent: { value: e, type: 'f32' },
     uTint: { value: new Float32Array([0.8, 0.7, 0.55]), type: 'vec3<f32>' },
     uSeed: { value: spec.seed, type: 'f32' },
+    uRound: { value: 0, type: 'f32' },
+    uHeat: { value: 0, type: 'f32' },
+    uEnvelope: { value: 1, type: 'f32' },
+    uInner: { value: 0, type: 'f32' },
+    uSweep: { value: 1, type: 'f32' },
+    uFrom: { value: new Float32Array([0.8, 0.7, 0.55]), type: 'vec3<f32>' },
   });
 
   const shader = new Shader({
@@ -89,7 +108,15 @@ function build(kind: BodyKind): Entry {
   mesh.visible = false;
 
   const uniforms = group.uniforms as Record<string, unknown>;
-  return { mesh, uniforms, tint: uniforms.uTint as Float32Array, extent: e, shader, geometry };
+  return {
+    mesh,
+    uniforms,
+    tint: uniforms.uTint as Float32Array,
+    from: uniforms.uFrom as Float32Array,
+    extent: e,
+    shader,
+    geometry,
+  };
 }
 
 const KINDS = Object.keys(BODY_SHADERS) as BodyKind[];
@@ -145,6 +172,16 @@ export function createBodies(renderer: Renderer): Bodies | null {
       entry.tint[0] = ((state.tint >> 16) & 0xff) / 255;
       entry.tint[1] = ((state.tint >> 8) & 0xff) / 255;
       entry.tint[2] = (state.tint & 0xff) / 255;
+
+      u.uRound = state.round ?? 0;
+      u.uHeat = state.heat ?? 0;
+      u.uEnvelope = state.envelope ?? 1;
+      u.uInner = state.inner ?? 0;
+      u.uSweep = state.sweep ?? 1;
+      const from = state.from ?? state.tint;
+      entry.from[0] = ((from >> 16) & 0xff) / 255;
+      entry.from[1] = ((from >> 8) & 0xff) / 255;
+      entry.from[2] = (from & 0xff) / 255;
     },
 
     end(): void {

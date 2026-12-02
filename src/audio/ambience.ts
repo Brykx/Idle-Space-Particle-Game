@@ -65,6 +65,8 @@ export interface Voice {
   chord(at?: number): void;
   /** A star arriving in your sky: two soft high notes. */
   chime(at?: number): void;
+  /** A heavier bell, for the promotion past which a star can only end in a supernova. */
+  toll(at?: number): void;
   stop(): void;
 }
 
@@ -206,6 +208,13 @@ export function buildVoice(ctx: BaseAudioContext, destination: AudioNode): Voice
       strike(root * 8, [1, 2.76], 5.2, 0.045, at + 0.22);
     },
 
+    toll(at = ctx.currentTime): void {
+      // The ordinary bell an octave down and twice as long, with a plain octave above it to
+      // carry it on speakers too small for the bottom of it. There is no quiet ending past here.
+      strike(root * 2, [1, 2.76, 5.4, 8.93], 10, 0.14, at);
+      strike(root * 4, [1, 2.0, 3.0], 8, 0.05, at + 0.04);
+    },
+
     stop(): void {
       for (const p of partials) p.osc.stop();
       lfo.stop();
@@ -228,6 +237,8 @@ export interface Ambience {
   ignite(): void;
   /** A star arriving in your sky. */
   chime(): void;
+  /** Past eight solar masses. */
+  toll(): void;
   /** Browsers only start audio from a gesture; call this from one. */
   unlock(): void;
   destroy(): void;
@@ -313,6 +324,10 @@ export function createAmbience(): Ambience {
       if (enabled && ctx?.state === 'running') voice?.chime();
     },
 
+    toll(): void {
+      if (enabled && ctx?.state === 'running') voice?.toll();
+    },
+
     unlock(): void {
       if (!enabled) return;
       ensure();
@@ -346,6 +361,7 @@ export async function renderSample(seconds = 4): Promise<{ peak: number; rms: nu
   voice.hush(1.2, 1.6);
   voice.chord(2.8);
   voice.chime(3.4);
+  voice.toll(4.2);
   const buffer = await ctx.startRendering();
 
   let peak = 0;

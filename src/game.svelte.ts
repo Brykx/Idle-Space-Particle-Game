@@ -624,11 +624,11 @@ function createGame() {
     lastMomentAt = state.playTime;
     const watched = field !== null && !state.settings.reducedMotion && document.visibilityState === 'visible';
     if (!watched) {
-      turn(kind, to);
+      turn(kind, from, to);
       return;
     }
     const stage = stageAt(to);
-    field?.promote({ kind, colour: ignition ? stage.look.core : stage.look.particle });
+    field?.promote({ kind, colour: ignition ? stage.look.core : stage.look.particle, to: stage.look.body });
     ambience?.hush(turnDelay(kind));
     pending = { from, to, kind, turnIn: turnDelay(kind) };
     view.moment = kind;
@@ -636,13 +636,17 @@ function createGame() {
     momentTimer = 0;
   }
 
-  /** The turn: the new body, its name, and the bell — or, at First Light, the chord. */
-  function turn(kind: MomentKind, to: number): void {
+  /**
+   * The turn: the new body, its name, and the bell. At First Light, a chord instead; and past
+   * eight solar masses, where a star can only end in a supernova, a heavier bell.
+   */
+  function turn(kind: MomentKind, from: number, to: number): void {
     pending = null;
     const stage = stageAt(to);
     // The field and the drone first, so the chord is struck in the new key.
     refreshField();
     if (kind === 'ignition') ambience?.ignite();
+    else if (stage.fate === 'supernova' && stageAt(from).fate !== 'supernova') ambience?.toll();
     else ambience?.bell();
     announcements.unshift({ eyebrow: kind === 'ignition' ? 'First light' : 'You are now', title: stage.name, body: stage.blurb });
     showNextAnnouncement();
@@ -1093,7 +1097,7 @@ function createGame() {
 
     if (pending) {
       pending.turnIn -= dt;
-      if (pending.turnIn <= 0) turn(pending.kind, pending.to);
+      if (pending.turnIn <= 0) turn(pending.kind, pending.from, pending.to);
     } else if (momentTimer > 0) {
       momentTimer -= dt;
       if (momentTimer <= 0) {

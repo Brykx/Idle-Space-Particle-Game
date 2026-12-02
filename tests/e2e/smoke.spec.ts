@@ -104,6 +104,18 @@ interface Box {
   height: number;
 }
 
+/** How much redder than blue a screen patch is, on average: molten rock is very; cold rock barely. */
+async function warmth(page: Page, clip: Box): Promise<number> {
+  const shot = decodePng(await page.screenshot({ clip, scale: 'css' }));
+  let total = 0;
+  const pixels = shot.width * shot.height;
+  for (let i = 0; i < pixels; i++) {
+    const at = i * shot.channels;
+    total += (shot.pixels[at] as number) - (shot.pixels[at + 2] as number);
+  }
+  return total / pixels;
+}
+
 /** Mean and spread of perceived brightness across a screen patch, both 0..255. */
 async function luminance(page: Page, clip: Box): Promise<{ mean: number; spread: number }> {
   const shot = decodePng(await page.screenshot({ clip, scale: 'css' }));
@@ -516,6 +528,62 @@ test.describe('the game runs', () => {
     const after = await luminance(page, middle);
     // Measured at about four times the dark.
     expect(after.mean, 'and comes back lit by a star').toBeGreaterThan(dark * 2);
+
+    expect(errors, 'nothing thrown through the moment').toEqual([]);
+  });
+
+  test('pulls itself round, molten, when it becomes a protoplanet', async ({ page }) => {
+    // Rounded Off: the asteroid's own gravity wins. Its seams glow with the heat of it and it
+    // slumps into a sphere, then cools into the protoplanet. No particles, and a blue cloud,
+    // so the only warm thing in the middle of the screen is the body.
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    const levels = { gravity: 15, radius: 12, density: 4, particleMass: 12, efficiency: 4 };
+    const held = Object.fromEntries(
+      ['gravity', 'radius', 'density', 'particleMass', 'efficiency', 'disk', 'confinement', 'magnetic'].map((id) => [id, false]),
+    );
+    await seedSave(page, {
+      version: 5,
+      mass: '1.4936e7',
+      totalMassEver: '1.4936e7',
+      levels,
+      levelsEver: { ...levels, density: 30 },
+      autoBuy: held,
+      rebasedStage: 4,
+      stageSeen: 4,
+      cloud: { seed: 5, name: 'Slow Water', ceiling: 'yellowDwarf', pace: 1, trait: 'quiet', hue: 220 },
+      settings: { particleBudget: 0, reducedMotion: false },
+    });
+    await page.reload();
+    await expect(page.locator('.stage-name')).toHaveText('Asteroid');
+
+    const box = (await page.locator('canvas').boundingBox()) as Box;
+    const body = { x: box.x + box.width / 2 - 70, y: box.y + box.height / 2 - 70, width: 140, height: 140 };
+    const app = page.locator('main.app');
+
+    // Cold, until the moment begins.
+    let begun = false;
+    const beginning = page
+      .waitForFunction(() => document.querySelector('main.app')?.getAttribute('data-moment') === 'promotion', null, {
+        timeout: 30_000,
+        polling: 50,
+      })
+      .then(() => (begun = true));
+    let cold = 0;
+    while (!begun) {
+      const sample = await warmth(page, body);
+      if (!begun) cold = sample;
+    }
+    await beginning;
+
+    // Hottest just after the turn, while it pulls itself round.
+    await expect(app).toHaveAttribute('data-phase', 'after', { timeout: 10_000 });
+    await expect(page.locator('.stage-name')).toHaveText('Protoplanet');
+    let hot = -Infinity;
+    const until = Date.now() + 3500;
+    while (Date.now() < until) hot = Math.max(hot, await warmth(page, body));
+    // Measured at about 26 warmer.
+    expect(hot, 'the rock glows as it rounds').toBeGreaterThan(cold + 15);
 
     expect(errors, 'nothing thrown through the moment').toEqual([]);
   });

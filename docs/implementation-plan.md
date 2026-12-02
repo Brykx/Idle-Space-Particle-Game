@@ -19,7 +19,8 @@ src/
   render/
     Field.ts           # the only file that imports pixi; setRates/setSky/setCloud/release
     sky.ts             # the turning night sky, your stars in it, and a new one arriving
-    moment.ts          # a promotion as a timeline: gather, stillness, turn; and First Light
+    moment.ts          # a promotion as a timeline: gather, stillness, turn; First Light;
+                       # and the signatures: rounding, the swallow, a change of class
     release.ts         # a shell of gas or a supernova, and the light rising to its place
     nebula.ts          # the cloud's nebula and the shell, generated on a canvas
     shading.ts         # the GLSL: a shared impostor preamble + one surface per BodyKind

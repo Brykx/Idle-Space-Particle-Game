@@ -11,12 +11,31 @@
  * on a pinpoint at the centre, and then lets light flood outwards. Every rock the light front
  * passes turns its lit side to the core, because from that moment the core is what lights it.
  *
+ * And three ordinary promotions carry a **signature**, because there the physics is the event.
+ * **Rounded Off**: the asteroid's own gravity pulls it into a sphere, so the lumps slump away
+ * and it glows along its seams with the heat of it, before it cools into a protoplanet. **The
+ * swallow**: a planet starts keeping the hydrogen it catches, and a banded envelope gathers
+ * round it, thickest at the limb, until it has swallowed the planet whole. **A change of
+ * class**: a star's new temperature comes up from the middle of its disc and spreads outwards.
+ *
  * This module is only the timeline: given the time since the moment began, what each part of
  * the field should be doing. The field draws it; the game decides when the new body is shown,
  * which is at `turnAt`, so the body and the wave arrive together.
  */
 
+import type { BodyKind } from '../sim/stages';
+
 export type MomentKind = 'promotion' | 'brief' | 'ignition';
+
+export type Signature = 'rounding' | 'swallow' | 'sweep';
+
+/** The promotions where the physics is the event, from the body before to the body after. */
+export function signatureFor(from: BodyKind, to: BodyKind): Signature | null {
+  if (from === 'rock' && to === 'world') return 'rounding';
+  if (from === 'world' && to === 'gas') return 'swallow';
+  if (from === 'star' && to === 'star') return 'sweep';
+  return null;
+}
 
 interface Timeline {
   /** Seconds from the start to the turn, when the new body is shown. */
@@ -76,6 +95,15 @@ export interface MomentFrame {
    * Otherwise the body alone decides.
    */
   frontLights: boolean;
+  /** How hard the wave pulls what it passes, as a multiple of an ordinary promotion's. */
+  pull: number;
+  /** Rounded Off: how round the rock has pulled itself, 0..1, and the heat in its seams. */
+  round: number;
+  heat: number;
+  /** The swallow: how far the envelope has gathered over the planet, 0..1, or null. */
+  envelope: number | null;
+  /** A change of class: how far the new temperature has spread across the star, 0..1, or null. */
+  sweep: number | null;
 }
 
 export const QUIET: MomentFrame = {
@@ -90,7 +118,25 @@ export const QUIET: MomentFrame = {
   spark: 0,
   flare: 0,
   frontLights: false,
+  pull: 1,
+  round: 0,
+  heat: 0,
+  envelope: null,
+  sweep: null,
 };
+
+/**
+ * How long each signature runs past the turn, in seconds of an ordinary promotion; a brief
+ * moment runs them at half the length. Rounded Off holds the rock while it slumps, then lets
+ * it dissolve into the protoplanet.
+ */
+const SLUMP = 2.2;
+const HOLD = 2.4;
+const DISSOLVE = 1.6;
+/** And once it is round, how long it takes to cool, through the dissolve and after it. */
+const COOL = 3.4;
+const SWALLOW = 3.6;
+const SWEEP = 3.0;
 
 /** How dark First Light gets at its darkest, as a fraction taken off everything but the centre. */
 const DARKEST = 0.86;
@@ -103,16 +149,33 @@ const easeOut = (t: number) => 1 - Math.pow(1 - Math.max(0, Math.min(1, t)), 3);
 
 export class Moment {
   readonly kind: MomentKind;
+  readonly signature: Signature | null;
   private t = 0;
   private readonly tl: Timeline;
+  /** A signature's lengths scale with the moment: a brief one runs them at half. */
+  private readonly pace: number;
+  private readonly end: number;
 
-  constructor(kind: MomentKind) {
+  constructor(kind: MomentKind, signature: Signature | null = null) {
     this.kind = kind;
+    // First Light is its own signature.
+    this.signature = kind === 'ignition' ? null : signature;
     this.tl = TIMELINES[kind];
+    this.pace = this.tl.cross / TIMELINES.promotion.cross;
+    const after =
+      this.signature === 'rounding'
+        ? Math.max(HOLD + DISSOLVE, SLUMP + COOL) * this.pace + 0.1
+        : this.signature === 'swallow'
+          ? SWALLOW * this.pace + 0.1
+          : this.signature === 'sweep'
+            ? SWEEP * this.pace + 0.1
+            : 0;
+    // A signature is never cut off half done: the moment lasts until it has finished.
+    this.end = Math.max(this.tl.end, this.tl.turnAt + after);
   }
 
   get done(): boolean {
-    return this.t >= this.tl.end;
+    return this.t >= this.end;
   }
 
   get turned(): boolean {
@@ -132,7 +195,7 @@ export class Moment {
   advance(dt: number): MomentFrame {
     this.t += dt;
     const { t, tl } = this;
-    if (t >= tl.end) return QUIET;
+    if (t >= this.end) return QUIET;
 
     const gatherEnd = tl.turnAt * 0.66;
     const sinceTurn = t - tl.turnAt;
@@ -152,7 +215,8 @@ export class Moment {
         sinceTurn < 0
           ? 0.3 * ease((t - gatherEnd) / (tl.turnAt - gatherEnd))
           : 0.3 * (1 - ease(sinceTurn / 1.6));
-      return { ...QUIET, speed, bodyGlow, front, frontAlpha };
+      const frame: MomentFrame = { ...QUIET, speed, bodyGlow, front, frontAlpha };
+      return this.sign(frame, t, sinceTurn, gatherEnd);
     }
 
     // First Light. The field and the sky darken through the gather, and the brown dwarf's own
@@ -166,6 +230,56 @@ export class Moment {
     const spark = sinceTurn < 0 ? ease((t - gatherEnd) / (tl.turnAt - gatherEnd)) : 1 - ease(sinceTurn / 0.5);
     const flare = sinceTurn < 0 ? 0 : Math.min(1, sinceTurn / 0.06) * Math.exp(-sinceTurn * 1.3);
     const previousLevel = sinceTurn < 0 ? 1 : 0;
-    return { speed, dim, bodyGlow, bodyLevel, previousLevel, blendRate: 3, front, frontAlpha, spark, flare, frontLights: true };
+    return {
+      ...QUIET,
+      speed,
+      dim,
+      bodyGlow,
+      bodyLevel,
+      previousLevel,
+      blendRate: 3,
+      front,
+      frontAlpha,
+      spark,
+      flare,
+      frontLights: true,
+    };
+  }
+
+  /** What a signature adds to an ordinary promotion's frame. */
+  private sign(frame: MomentFrame, t: number, sinceTurn: number, gatherEnd: number): MomentFrame {
+    const { pace, tl } = this;
+    switch (this.signature) {
+      case 'rounding': {
+        // The seams start to glow in the stillness; at the turn the rock pulls itself round,
+        // glowing hottest as it does, and is held there, round, until it has finished slumping.
+        // Then it cools, through the dissolve and on in the protoplanet, to nothing at all by
+        // the moment's end.
+        const slump = SLUMP * pace;
+        const cooled = (sinceTurn - slump) / (COOL * pace);
+        const heat =
+          sinceTurn < 0
+            ? 0.55 * ease((t - gatherEnd) / (tl.turnAt - gatherEnd))
+            : sinceTurn < slump
+              ? 0.55 + 0.45 * ease(sinceTurn / (0.6 * pace))
+              : Math.exp(-(sinceTurn - slump) / (2 * pace)) * (1 - ease(cooled));
+        return {
+          ...frame,
+          round: sinceTurn < 0 ? 0 : ease(sinceTurn / slump),
+          heat,
+          // The field dissolves one body into the next a quarter of the way a second; this many
+          // times that takes it `DISSOLVE` seconds, once the rock has been held long enough.
+          blendRate: sinceTurn < HOLD * pace ? 0 : 4 / (DISSOLVE * pace),
+        };
+      }
+      case 'swallow':
+        // The envelope gathers after the turn, and the wave that goes out pulls in harder: a
+        // body that has started keeping its hydrogen takes everything near it.
+        return { ...frame, envelope: sinceTurn < 0 ? null : ease(sinceTurn / (SWALLOW * pace)), pull: 2.6 };
+      case 'sweep':
+        return { ...frame, sweep: sinceTurn < 0 ? null : ease(sinceTurn / (SWEEP * pace)) };
+      default:
+        return frame;
+    }
   }
 }

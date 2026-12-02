@@ -22,8 +22,11 @@ before. Then you choose the next cloud — small and quick, or vast and slow —
 more on offer.
 
 **Promotions are moments.** The field holds its breath, and the new body arrives with its
-name and a bell. Once a run, when the core ignites, the screen goes dark first, and the new
-star's light crosses the field and turns every rock towards it.
+name and a bell. Where the physics is the event, you see it: the asteroid pulls itself round,
+molten, and cools into a protoplanet; a gas envelope gathers round the planet and swallows
+it; a star's new temperature spreads across it from the middle. Once a run, when the core
+ignites, the screen goes dark first, and the new star's light crosses the field and turns
+every rock towards it.
 
 **The rest is quiet.** Each upgrade is a *current*: begun once by hand, after which it flows
 by itself, buying whatever repays itself soonest and leaving alone whatever would not. The

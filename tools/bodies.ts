@@ -19,7 +19,11 @@ import { STAGES, type Stage } from '../src/sim/stages';
  *   &release=supernova   let the star go after two seconds (or nebula, or ember)
  *   &promote=redDwarf    after two seconds, the promotion to that stage, as a moment;
  *                        from a brown dwarf to any star it is First Light. &brief for the
- *                        short one that late promotions get.
+ *                        short one that late promotions get. The signatures:
+ *                        ?stage=asteroid&promote=protoplanet   Rounded Off
+ *                        ?stage=planet&promote=gasGiant        the swallow
+ *                        ?stage=yellowDwarf&promote=whiteStar  a change of class
+ *                        &at=8 starts it later, once the body has grown to its size.
  */
 
 const parent = document.getElementById('field') as HTMLElement;
@@ -119,10 +123,14 @@ if (promoteTo) {
   setTimeout(() => {
     // For scripted screenshots: when the moment began, in page time.
     (window as unknown as { momentStart?: number }).momentStart = performance.now();
-    field.promote({ kind, colour: ignition ? promoteTo.look.core : promoteTo.look.particle });
+    field.promote({
+      kind,
+      colour: ignition ? promoteTo.look.core : promoteTo.look.particle,
+      to: promoteTo.look.body,
+    });
     setTimeout(() => {
       label.textContent = `${promoteTo.name}  ·  ${promoteTo.look.body}`;
       field.setRates(looked({ ...rates, coreScale: promoteTo.look.scale }, promoteTo.look));
     }, turnDelay(kind) * 1000);
-  }, 2000);
+  }, Number(params.get('at') ?? 2) * 1000);
 }

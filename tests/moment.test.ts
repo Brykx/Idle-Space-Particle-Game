@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Moment, QUIET, turnDelay, type MomentFrame, type MomentKind } from '../src/render/moment';
+import { Moment, QUIET, signatureFor, turnDelay, type MomentFrame, type MomentKind, type Signature } from '../src/render/moment';
 import { ParticlePool } from '../src/render/pool';
 
 /**
@@ -11,8 +11,8 @@ import { ParticlePool } from '../src/render/pool';
 const FRAME = 1 / 60;
 
 /** Every frame of a moment, with the time since it began. */
-function play(kind: MomentKind, until = 12): Array<{ t: number; f: MomentFrame }> {
-  const moment = new Moment(kind);
+function play(kind: MomentKind, until = 12, signature: Signature | null = null): Array<{ t: number; f: MomentFrame }> {
+  const moment = new Moment(kind, signature);
   const frames: Array<{ t: number; f: MomentFrame }> = [];
   for (let t = FRAME; t <= until; t += FRAME) frames.push({ t, f: moment.advance(FRAME) });
   return frames;
@@ -165,5 +165,107 @@ describe('the wave of a promotion', () => {
   it('pushes outwards instead when the strength is negative, as First Light does', () => {
     const [, crest] = tugged([200, 300], -30);
     expect(crest).toBeCloseTo(30, 5);
+  });
+});
+
+describe('the signatures', () => {
+  it('belong to the promotions where the physics is the event, and only those', () => {
+    expect(signatureFor('rock', 'world')).toBe('rounding');
+    expect(signatureFor('world', 'gas')).toBe('swallow');
+    expect(signatureFor('star', 'star')).toBe('sweep');
+    for (const [from, to] of [
+      ['mote', 'rock'],
+      ['rock', 'rock'],
+      ['world', 'world'],
+      ['gas', 'ember'],
+      ['ember', 'star'],
+      ['star', 'remnant'],
+    ] as const) {
+      expect(signatureFor(from, to)).toBeNull();
+    }
+    // First Light is its own signature, whatever it is handed.
+    expect(new Moment('ignition', 'sweep').signature).toBeNull();
+  });
+
+  for (const kind of ['promotion', 'brief'] as const) {
+    describe(`as a ${kind} moment`, () => {
+      const turnAt = turnDelay(kind);
+      const live = (signature: Signature) => play(kind, 20, signature).filter(({ f }) => f !== QUIET);
+
+      it('Rounded Off: glows before the turn, pulls itself round after it, and is held until round', () => {
+        const frames = live('rounding');
+        const before = frames.filter(({ t }) => t < turnAt);
+        expect(before.every(({ f }) => f.round === 0)).toBe(true);
+        expect(before.at(-1)?.f.heat).toBeGreaterThan(0.4);
+
+        let round = 0;
+        for (const { f } of frames) {
+          expect(f.round).toBeGreaterThanOrEqual(round);
+          round = f.round;
+        }
+        expect(round).toBe(1);
+
+        // Not a moment of dissolving until the rock is round.
+        for (const { f } of frames) if (f.blendRate > 0 && f.round > 0) expect(f.round).toBe(1);
+        const dissolving = frames.filter(({ t, f }) => t > turnAt && f.blendRate > 0);
+        expect(dissolving.length).toBeGreaterThan(0);
+      });
+
+      it('Rounded Off: has finished dissolving, and cooled to nothing, before the moment ends', () => {
+        const frames = live('rounding');
+        const dissolveStart = frames.find(({ t, f }) => t > turnAt && f.blendRate > 0)?.t ?? Infinity;
+        const rate = frames.find(({ t }) => t >= dissolveStart)?.f.blendRate ?? 0;
+        // The field dissolves at a quarter of the way a second, times the rate.
+        const dissolved = dissolveStart + 1 / (0.25 * rate);
+        expect(frames.at(-1)?.t).toBeGreaterThanOrEqual(dissolved - FRAME);
+        // So nothing jumps when the moment ends and the quiet frame takes over.
+        expect(frames.at(-1)?.f.heat).toBeLessThan(0.02);
+      });
+
+      it('the swallow: gathers its envelope after the turn, closes it, and pulls harder', () => {
+        const frames = live('swallow');
+        for (const { t, f } of frames) if (t < turnAt - FRAME) expect(f.envelope).toBeNull();
+        let envelope = 0;
+        for (const { t, f } of frames) {
+          if (t < turnAt + FRAME) continue;
+          expect(f.envelope).not.toBeNull();
+          expect(f.envelope as number).toBeGreaterThanOrEqual(envelope);
+          envelope = f.envelope as number;
+        }
+        // Closed before the moment lets go of it, so the planet never shows through a gap.
+        expect(envelope).toBe(1);
+        expect(frames.find(({ t }) => t > turnAt)?.f.pull).toBeGreaterThan(2);
+      });
+
+      it('a change of class: spreads across the star after the turn, all the way', () => {
+        const frames = live('sweep');
+        for (const { t, f } of frames) if (t < turnAt - FRAME) expect(f.sweep).toBeNull();
+        let sweep = 0;
+        for (const { t, f } of frames) {
+          if (t < turnAt + FRAME) continue;
+          expect(f.sweep as number).toBeGreaterThanOrEqual(sweep);
+          sweep = f.sweep as number;
+        }
+        expect(sweep).toBe(1);
+      });
+    });
+  }
+
+  it('runs the brief version of each in about half the time', () => {
+    for (const signature of ['rounding', 'swallow', 'sweep'] as const) {
+      const long = play('promotion', 20, signature).filter(({ f }) => f !== QUIET).length;
+      const short = play('brief', 20, signature).filter(({ f }) => f !== QUIET).length;
+      expect(short).toBeLessThan(long * 0.75);
+    }
+  });
+
+  it('leaves an ordinary promotion with no signature exactly as it was', () => {
+    for (const { f } of play('promotion')) {
+      expect(f.round).toBe(0);
+      expect(f.heat).toBe(0);
+      expect(f.envelope).toBeNull();
+      expect(f.sweep).toBeNull();
+      expect(f.pull).toBe(1);
+    }
   });
 });

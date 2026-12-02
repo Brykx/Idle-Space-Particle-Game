@@ -13,7 +13,7 @@ import { LUMINOUS, makeSceneTextures } from './textures';
 import { createSky, type SkyStar } from './sky';
 import { createRelease, type ReleaseSpec } from './release';
 import { hueColour, makeGlare, makeNebula, makeRing, makeShell, RING_RADIUS } from './nebula';
-import { Moment, QUIET, type MomentKind } from './moment';
+import { Moment, QUIET, signatureFor, type MomentKind } from './moment';
 import type { BodyKind, GrainKind } from '../sim/stages';
 
 export type { SkyStar } from './sky';
@@ -81,9 +81,11 @@ export interface FieldHandle {
   /**
    * A promotion is beginning. The field slows and holds still, and at the turn — when the
    * game shows the new body, `turnDelay(kind)` seconds from now — a wave leaves the body and
-   * crosses the field. `colour` is the wave's, or First Light's.
+   * crosses the field. `colour` is the wave's, or First Light's. `to` is the kind of body it
+   * leads to, which decides whether it carries a signature: the rock pulling itself round,
+   * the planet swallowed by its envelope, a star's new temperature spreading across it.
    */
-  promote(spec: { kind: MomentKind; colour: number }): void;
+  promote(spec: { kind: MomentKind; colour: number; to?: BodyKind }): void;
   destroy(): void;
 }
 
@@ -422,6 +424,16 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
   /** The promotion happening now, if one is. */
   let moment: Moment | null = null;
   let momentColour = 0xffffff;
+  /**
+   * What the body was at the turn of a promotion: its colour, which it keeps as it dissolves
+   * rather than taking on the colour of what replaces it, and its size, which a planet keeps
+   * while its envelope gathers round it.
+   */
+  let previousTint = INITIAL_CORE;
+  let previousRadius = CORE_MIN_RADIUS;
+  /** The stage's core colour last seen, and the colour a change of class sweeps away. */
+  let coreTarget = INITIAL_CORE;
+  let sweepFrom = INITIAL_CORE;
   /** How much of the cloud is drawn, before First Light takes any of it away. */
   let nebulaLevel = 0;
   /** Wall time, for the few things that must not slow down when the field does. */
@@ -581,6 +593,16 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     shown.particleCount += (rates.particleCount - shown.particleCount) * k;
     shown.width += (rates.width - shown.width) * k;
     shown.tilt += (rates.tilt - shown.tilt) * k;
+    // A change of class does not fade from one colour to the next: the new temperature spreads
+    // across the star from its middle. So the colour it had is kept for the sweep to replace,
+    // and the new one is taken at once.
+    if (rates.coreColour !== coreTarget) {
+      if (m.sweep !== null) {
+        sweepFrom = pack(shown.core);
+        Object.assign(shown.core, unpack(rates.coreColour));
+      }
+      coreTarget = rates.coreColour;
+    }
     easeColour(shown.core, rates.coreColour, k);
     easeColour(shown.particle, rates.particleColour, k);
 
@@ -629,7 +651,7 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     // plane, like the pool. A wave pulls what it passes a little further in; light pushes.
     const frontRadius = m.front === null ? -1 : lerp(geo.coreRadius, geo.viewRadius, m.front);
     if (m.front !== null && m.frontAlpha > 0.01) {
-      const strength = (m.frontLights ? -LIGHT_PUSH : WAVE_PULL) * dt * m.frontAlpha;
+      const strength = (m.frontLights ? -LIGHT_PUSH : WAVE_PULL * m.pull) * dt * m.frontAlpha;
       pool.tug(geo.centreX, geo.centreY, frontRadius, WAVE_BAND, strength);
     }
 
@@ -759,10 +781,17 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       previousBody = shownBody;
       shownBody = rates.body;
       bodyBlend = 0;
+      previousTint = coreTint;
+      previousRadius = geo.coreRadius;
     }
     // Slow: a promotion is something you watch happen, not a palette swap. First Light is
     // quicker, because the old body has already gone out in the dark before the new one comes.
     bodyBlend = Math.min(1, bodyBlend + dt * BODY_BLEND_RATE * m.blendRate);
+
+    // The swallow: a planet keeps its size and colour, whole, under an envelope that gathers
+    // round it at the gas giant's growing size, and is only gone once the envelope is closed.
+    const swallowing = m.envelope !== null && previousBody === 'world' && shownBody === 'gas';
+    if (swallowing && (m.envelope as number) >= 1) bodyBlend = 1;
 
     if (rates.grain !== shownGrain) {
       shownGrain = rates.grain;
@@ -791,7 +820,12 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     const solid = shownBody !== 'mote';
     occluder.visible = solid && presence > 0.01;
     if (solid) {
-      occluder.scale.set((coreScale * 120 * 0.96) / OCCLUDER_RADIUS);
+      // What blocks the field behind a gathering envelope is the planet, and as much of the gas
+      // as has thickened: the rest is still something you see through.
+      const blocking = swallowing
+        ? lerp((previousRadius / 64) * 120, coreScale * 120, m.envelope as number)
+        : coreScale * 120;
+      occluder.scale.set((blocking * 0.96) / OCCLUDER_RADIUS);
       occluder.alpha = (previousBody === 'mote' ? bodyBlend : 1) * presence;
     }
 
@@ -806,14 +840,42 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
         time: rates.reducedMotion ? 0 : time,
       };
 
+      // Rounded Off is drawn on the rock and the world both: the rock starts to glow while it is
+      // still the body and pulls itself round after the turn, and the protoplanet it dissolves
+      // into is still glowing, and cools.
+      const shaped = (kind: BodyKind): Partial<BodyState> =>
+        kind === 'rock' ? { round: m.round, heat: m.heat } : kind === 'world' ? { heat: m.heat } : {};
+      // A change of class spreads across the star; at rest it has finished spreading.
+      const swept: Partial<BodyState> = m.sweep !== null && shownBody === 'star' ? { sweep: m.sweep, from: sweepFrom } : {};
+
       // Both sides of a promotion are on screen together while it happens, with the new one
       // in front so the old one dissolves out from under it.
       bodies.begin();
       if (presence > 0.01) {
-        if (previousBody !== shownBody && bodyBlend < 1) {
-          bodies.show(previousBody, { ...body, alpha: (1 - bodyBlend) * presence * m.previousLevel }, 0);
+        if (swallowing) {
+          const planet = (previousRadius / 64) * 120;
+          if ((m.envelope as number) < 1) {
+            bodies.show(previousBody, { ...body, radius: planet, tint: previousTint, alpha: presence }, 0);
+          }
+          bodies.show(
+            shownBody,
+            { ...body, envelope: m.envelope as number, inner: Math.min(1, planet / radius), alpha: presence * m.bodyLevel },
+            1,
+          );
+        } else {
+          if (previousBody !== shownBody && bodyBlend < 1) {
+            // Two solid bodies at half strength each let the sky show through both. Once the
+            // rock has pulled itself round it is the same shape as the protoplanet, so it stays
+            // whole underneath while the protoplanet comes in over it.
+            const under = m.round >= 1 ? 1 : 1 - bodyBlend;
+            bodies.show(
+              previousBody,
+              { ...body, ...shaped(previousBody), tint: previousTint, alpha: under * presence * m.previousLevel },
+              0,
+            );
+          }
+          bodies.show(shownBody, { ...body, ...shaped(shownBody), ...swept, alpha: bodyBlend * presence * m.bodyLevel }, 1);
         }
-        bodies.show(shownBody, { ...body, alpha: bodyBlend * presence * m.bodyLevel }, 1);
       }
       bodies.end();
 
@@ -973,9 +1035,9 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       pulseStrength = 1;
     },
 
-    promote(spec: { kind: MomentKind; colour: number }): void {
+    promote(spec: { kind: MomentKind; colour: number; to?: BodyKind }): void {
       if (rates.reducedMotion) return;
-      moment = new Moment(spec.kind);
+      moment = new Moment(spec.kind, spec.to ? signatureFor(shownBody, spec.to) : null);
       momentColour = spec.colour;
     },
 
