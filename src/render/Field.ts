@@ -118,6 +118,13 @@ const SPRITE_LIGHT_ANGLE = Math.atan2(-0.58, -0.52);
  */
 const LIGHTS_FIELD: ReadonlySet<BodyKind> = new Set<BodyKind>(['star', 'remnant']);
 
+/**
+ * The most a moment advances in one frame, in seconds: the same cap the game's loop puts on its
+ * own step, so the two clocks agree however slowly frames come. Measured from the real clock,
+ * not from the ticker, which caps its own step at a tenth of a second.
+ */
+const MOMENT_STEP_CAP = 1;
+
 /** How soft the edge of a moving front is, in pixels of the plane. */
 const FRONT_SOFT = 110;
 /** How far either side of a promotion's wave it reaches, and how hard it pulls, per second. */
@@ -573,9 +580,9 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
   // --- frame -------------------------------------------------------------------------
   /**
    * One frame. `dt` is capped hard, so a slow frame cannot teleport anything through the core;
-   * `wallDt` is capped loosely and keeps a moment on the same clock as the game, which turns
-   * it by wall time. On a renderer managing a few frames a second the two differ by a lot,
-   * and a moment timed on `dt` would still be gathering when the game showed the new body.
+   * `wallDt` keeps a moment on the game's own clock, which turns it. The game counts at most a
+   * second per frame, so this does too: capped any tighter, a renderer managing a frame or two
+   * a second fell behind the game, which showed the new body before the field had gone dark.
    */
   function frame(dt: number, wallDt: number): void {
     clock += wallDt;
@@ -978,11 +985,14 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     }
   }
 
+  let lastFrameAt = performance.now();
   app.ticker.add((ticker) => {
     // Clamp: a backgrounded tab returns one enormous delta, which would teleport everything
     // through the core in a single step.
-    const seconds = ticker.deltaMS / 1000;
-    frame(Math.min(seconds, 0.05), Math.min(seconds, 0.25));
+    const now = performance.now();
+    const wall = (now - lastFrameAt) / 1000;
+    lastFrameAt = now;
+    frame(Math.min(ticker.deltaMS / 1000, 0.05), Math.min(Math.max(0, wall), MOMENT_STEP_CAP));
   });
 
   return {

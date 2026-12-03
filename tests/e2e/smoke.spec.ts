@@ -104,16 +104,102 @@ interface Box {
   height: number;
 }
 
-/** How much redder than blue a screen patch is, on average: molten rock is very; cold rock barely. */
-async function warmth(page: Page, clip: Box): Promise<number> {
-  const shot = decodePng(await page.screenshot({ clip, scale: 'css' }));
-  let total = 0;
-  const pixels = shot.width * shot.height;
-  for (let i = 0; i < pixels; i++) {
-    const at = i * shot.channels;
-    total += (shot.pixels[at] as number) - (shot.pixels[at + 2] as number);
-  }
-  return total / pixels;
+/** What the middle of the field looked like at one instant, read from inside the page. */
+interface LightSample {
+  /** `performance.now()` in the page. */
+  t: number;
+  moment: string;
+  phase: string;
+  /** Mean perceived brightness, 0..255, of the middle 480 by 300 CSS pixels. */
+  lum: number;
+  /** Mean red minus blue of the middle 140 by 140: how molten the body looks. */
+  warm: number;
+}
+
+/**
+ * Record the middle of the field from inside the page, several times a second.
+ *
+ * Screenshots are the obvious way to look, and the wrong one for anything timed: on a
+ * software renderer under load a single one can take longer than the moment being measured,
+ * and First Light's dark lasts four seconds. Reading the frame back from inside the page takes
+ * milliseconds and is stamped with the instant it saw.
+ *
+ * Read straight from WebGL, which needs the drawing buffer kept after each frame, so only the
+ * tests that time a moment ask for it. Not by drawing the canvas into a 2D one: on the
+ * headless shell that hands back a cached frame unless something else forces a new one.
+ * What `readPixels` returns is premultiplied, which is the field as the screen shows it over
+ * the page's black.
+ */
+async function recordLight(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, attributes?: unknown) {
+      const keep = type === 'webgl' || type === 'webgl2' ? { ...(attributes as object), preserveDrawingBuffer: true } : attributes;
+      return (getContext as (this: HTMLCanvasElement, t: string, a?: unknown) => RenderingContext | null).call(this, type, keep);
+    } as typeof getContext;
+
+    const samples: LightSample[] = [];
+    (window as unknown as { __light: LightSample[] }).__light = samples;
+    let last = 0;
+    let pixels = new Uint8Array(0);
+    const look = (now: number): void => {
+      requestAnimationFrame(look);
+      if (now - last < 90) return;
+      last = now;
+      const canvas = document.querySelector<HTMLCanvasElement>('.field canvas');
+      if (!canvas || canvas.width === 0 || canvas.clientWidth === 0) return;
+      const gl = (canvas.getContext('webgl2') ?? canvas.getContext('webgl')) as WebGL2RenderingContext | null;
+      if (!gl) return;
+      const scale = canvas.width / canvas.clientWidth;
+      // The middle 480 by 300 CSS pixels, read in one go; the warmth is taken over the
+      // middle 140 by 140 of it.
+      const w = Math.round(480 * scale);
+      const h = Math.round(300 * scale);
+      const x0 = Math.round(canvas.width / 2 - w / 2);
+      const y0 = Math.round(canvas.height / 2 - h / 2);
+      if (pixels.length !== w * h * 4) pixels = new Uint8Array(w * h * 4);
+      const bound = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.readPixels(x0, y0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, bound);
+
+      const inner = Math.round(70 * scale);
+      let lum = 0;
+      let warm = 0;
+      let warmCount = 0;
+      for (let y = 0; y < h; y++) {
+        const inY = Math.abs(y - h / 2) < inner;
+        for (let x = 0; x < w; x++) {
+          const i = (y * w + x) * 4;
+          const r = pixels[i] as number;
+          const b = pixels[i + 2] as number;
+          lum += 0.2126 * r + 0.7152 * (pixels[i + 1] as number) + 0.0722 * b;
+          if (inY && Math.abs(x - w / 2) < inner) {
+            warm += r - b;
+            warmCount += 1;
+          }
+        }
+      }
+      const app = document.querySelector('main.app');
+      samples.push({
+        t: now,
+        moment: app?.getAttribute('data-moment') ?? '',
+        phase: app?.getAttribute('data-phase') ?? '',
+        lum: lum / (w * h),
+        warm: warm / Math.max(1, warmCount),
+      });
+    };
+    requestAnimationFrame(look);
+  });
+}
+
+async function readLight(page: Page): Promise<LightSample[]> {
+  return page.evaluate(() => (window as unknown as { __light: LightSample[] }).__light.slice());
+}
+
+/** The mean of some samples' values, or NaN when there are none. */
+function meanOf(samples: LightSample[], value: (s: LightSample) => number): number {
+  return samples.reduce((sum, s) => sum + value(s), 0) / samples.length;
 }
 
 /** Mean and spread of perceived brightness across a screen patch, both 0..255. */
@@ -481,53 +567,35 @@ test.describe('the game runs', () => {
       cloud: { seed: 3, name: 'Ember Reach', ceiling: 'yellowDwarf', pace: 1, trait: 'quiet', hue: 18 },
       settings: { particleBudget: 1200, reducedMotion: false },
     });
+    await recordLight(page);
     await page.reload();
     await expect(page.locator('.stage-name')).toHaveText('Brown Dwarf');
-
-    const box = (await page.locator('canvas').boundingBox()) as Box;
-    const middle = { x: box.x + box.width / 2 - 240, y: box.y + box.height / 2 - 150, width: 480, height: 300 };
     const app = page.locator('main.app');
 
-    // The lit field is the last of it before the moment begins. Sampled continuously until
-    // then, because a software renderer under load can take most of a gather to produce one
-    // screenshot, and the start is noticed within a frame or two rather than on the next
-    // poll of an assertion.
-    let begun = false;
-    const beginning = page
-      .waitForFunction(() => document.querySelector('main.app')?.getAttribute('data-moment') === 'ignition', null, {
-        timeout: 30_000,
-        polling: 50,
-      })
-      .then(() => (begun = true));
-    let lit = 0;
-    while (!begun) {
-      const sample = await luminance(page, middle);
-      if (!begun) lit = sample.mean;
-    }
-    await beginning;
-
     // It begins, and the caption holds the name of what is ending until the turn.
+    await expect(app).toHaveAttribute('data-moment', 'ignition', { timeout: 30_000 });
     await expect(page.locator('.stage-name')).toHaveText('Brown Dwarf');
 
-    // The dark: the darkest the middle of the screen gets before the turn. Sampled rather
-    // than taken once, because a software renderer draws slowly enough that one screenshot
-    // can land anywhere in the gather.
-    let dark = lit;
-    while ((await app.getAttribute('data-phase')) === 'gather') {
-      const sample = await luminance(page, middle);
-      if ((await app.getAttribute('data-phase')) === 'gather') dark = Math.min(dark, sample.mean);
-    }
-    // Measured at about a third: a slowing field thins a little by itself, but not like this.
-    expect(dark, 'the field goes dark before the core catches').toBeLessThan(lit * 0.5);
-
-    // The turn: the new name, the line that says what happened, and the light coming back.
-    await expect(app).toHaveAttribute('data-phase', 'after', { timeout: 10_000 });
+    // The turn: the new name, and the line that says what happened.
+    await expect(app).toHaveAttribute('data-phase', 'after', { timeout: 15_000 });
     await expect(page.locator('.stage-name')).toHaveText('Red Dwarf');
     await expect(page.locator('.whisper .eyebrow')).toHaveText('First light');
-    await page.waitForTimeout(4000);
-    const after = await luminance(page, middle);
-    // Measured at about four times the dark.
-    expect(after.mean, 'and comes back lit by a star').toBeGreaterThan(dark * 2);
+    await page.waitForTimeout(5000);
+
+    // Then read back what the field looked like through all of it. The lit field is the last
+    // two seconds before the moment; the dark is the darkest it got before the turn; and four
+    // seconds after the turn it should be lit again, by a star.
+    const light = await readLight(page);
+    const began = light.find((s) => s.moment === 'ignition')?.t ?? NaN;
+    const turned = light.find((s) => s.moment === 'ignition' && s.phase === 'after')?.t ?? NaN;
+    const lit = meanOf(light.filter((s) => s.t < began && s.t >= began - 2000), (s) => s.lum);
+    const dark = Math.min(...light.filter((s) => s.phase === 'gather').map((s) => s.lum));
+    const after = meanOf(light.filter((s) => s.t >= turned + 3500), (s) => s.lum);
+    expect(light.filter((s) => s.phase === 'gather').length, 'the dark was seen').toBeGreaterThan(5);
+    // Measured at about a tenth: a slowing field thins a little by itself, but not like this.
+    expect(dark, 'the field goes dark before the core catches').toBeLessThan(lit * 0.5);
+    // Measured at well over ten times the dark.
+    expect(after, 'and comes back lit by a star').toBeGreaterThan(dark * 2);
 
     expect(errors, 'nothing thrown through the moment').toEqual([]);
   });
@@ -554,35 +622,25 @@ test.describe('the game runs', () => {
       cloud: { seed: 5, name: 'Slow Water', ceiling: 'yellowDwarf', pace: 1, trait: 'quiet', hue: 220 },
       settings: { particleBudget: 0, reducedMotion: false },
     });
+    await recordLight(page);
     await page.reload();
     await expect(page.locator('.stage-name')).toHaveText('Asteroid');
-
-    const box = (await page.locator('canvas').boundingBox()) as Box;
-    const body = { x: box.x + box.width / 2 - 70, y: box.y + box.height / 2 - 70, width: 140, height: 140 };
     const app = page.locator('main.app');
 
-    // Cold, until the moment begins.
-    let begun = false;
-    const beginning = page
-      .waitForFunction(() => document.querySelector('main.app')?.getAttribute('data-moment') === 'promotion', null, {
-        timeout: 30_000,
-        polling: 50,
-      })
-      .then(() => (begun = true));
-    let cold = 0;
-    while (!begun) {
-      const sample = await warmth(page, body);
-      if (!begun) cold = sample;
-    }
-    await beginning;
-
-    // Hottest just after the turn, while it pulls itself round.
-    await expect(app).toHaveAttribute('data-phase', 'after', { timeout: 10_000 });
+    await expect(app).toHaveAttribute('data-moment', 'promotion', { timeout: 30_000 });
+    await expect(app).toHaveAttribute('data-phase', 'after', { timeout: 15_000 });
     await expect(page.locator('.stage-name')).toHaveText('Protoplanet');
-    let hot = -Infinity;
-    const until = Date.now() + 3500;
-    while (Date.now() < until) hot = Math.max(hot, await warmth(page, body));
-    // Measured at about 26 warmer.
+    await page.waitForTimeout(3500);
+
+    // Cold before the moment; hottest in the seconds after the turn, while it pulls itself round.
+    const light = await readLight(page);
+    const began = light.find((s) => s.moment === 'promotion')?.t ?? NaN;
+    const turned = light.find((s) => s.moment === 'promotion' && s.phase === 'after')?.t ?? NaN;
+    const cold = meanOf(light.filter((s) => s.t < began && s.t >= began - 2000), (s) => s.warm);
+    const hot = Math.max(...light.filter((s) => s.t >= turned && s.t < turned + 3500).map((s) => s.warm));
+    const gathered = light.filter((s) => s.phase === 'gather');
+    expect(gathered.length, 'the gather was seen').toBeGreaterThan(5);
+    // Measured at about 24 warmer.
     expect(hot, 'the rock glows as it rounds').toBeGreaterThan(cold + 15);
 
     expect(errors, 'nothing thrown through the moment').toEqual([]);

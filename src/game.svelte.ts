@@ -605,6 +605,24 @@ function createGame() {
     return pending ? pending.from : stageIndexFor(state.totalMassEver);
   }
 
+  /**
+   * Notice a promotion, once, before anything is drawn from the new stage.
+   *
+   * Both refreshes call this first. The field refreshes on its own, slower timer, and when it
+   * was the first to run after the tick that crossed a threshold it drew the new body before
+   * the moment existed; the moment then held the old stage for its gather, the field saw the
+   * body change back, took that for the turn, and the moment was over before it began. If
+   * several stages were crossed at once only the highest is worth saying, and a long absence
+   * says it in its own dialog instead.
+   */
+  function noticePromotion(): void {
+    const index = stageIndexFor(state.totalMassEver);
+    if (index <= state.stageSeen) return;
+    const from = state.stageSeen;
+    state.stageSeen = index;
+    beginMoment(from, index);
+  }
+
   /** A promotion was crossed: make it a moment, or say it at once if nobody is watching. */
   function beginMoment(from: number, to: number): void {
     if (pending) {
@@ -686,16 +704,9 @@ function createGame() {
     }
     view.massPerSecond = format(rates.massPerSecond, notation);
 
+    // First, so that everything below already knows whether a moment is holding the old stage.
+    noticePromotion();
     const progress = stageProgress(state.totalMassEver);
-
-    // Announce a promotion once, as a moment. If several were crossed at once only the highest
-    // is worth saying, and a long absence says it in its own dialog instead. First, so that
-    // everything below already knows whether a moment is holding the old stage.
-    if (progress.index > state.stageSeen) {
-      const from = state.stageSeen;
-      state.stageSeen = progress.index;
-      beginMoment(from, progress.index);
-    }
 
     view.stageName = progress.stage.name;
     view.stageAnalogue = progress.stage.analogue;
@@ -984,6 +995,7 @@ function createGame() {
 
   function refreshField(): void {
     if (!field) return;
+    noticePromotion();
     const rates = deriveRates(state);
     const { look } = stageAt(shownStage());
 
@@ -1093,6 +1105,8 @@ function createGame() {
       state.lastSeen = now;
     }
 
+    // At most a second per frame. The field advances its moments by the same cap, so the
+    // two agree on when a turn comes even on a renderer drawing a frame a second.
     const dt = Math.max(0, Math.min(gap, 1));
 
     if (pending) {
