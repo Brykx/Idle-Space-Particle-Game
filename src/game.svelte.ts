@@ -1108,8 +1108,17 @@ function createGame() {
       sea: ocean ? 0.08 : desert ? -0.16 : 0,
       arid: desert ? 1 : 0,
       systemSeed: state.cloud?.seed ?? 1,
+      // Where the view stands follows mass, not stages, so it never jumps. Between stars it
+      // comes back in close for the next run's first speck of dust.
+      ladder: state.cloud ? ladderOf(state.totalMassEver) : 0,
     });
     refreshSound();
+  }
+
+  /** How far up the ladder a mass is: the stage's index plus how far towards the next. */
+  function ladderOf(mass: GameState['totalMassEver']): number {
+    const progress = stageProgress(mass);
+    return progress.index + (progress.next ? progress.fraction : 0);
   }
 
   /** The drone follows what is in the middle of the screen, and all but stops between stars. */

@@ -15,6 +15,7 @@ import { createRelease, type ReleaseSpec } from './release';
 import { hueColour, makeGlare, makeNebula, makeRing, makeShell, RING_RADIUS } from './nebula';
 import { Moment, QUIET, signatureFor, type MomentKind } from './moment';
 import { createSystem } from './orbits';
+import { cameraAt } from './camera';
 import type { BodyKind, GrainKind } from '../sim/stages';
 
 export type { SkyStar } from './sky';
@@ -77,6 +78,11 @@ export interface FieldRates {
   arid: number;
   /** Seeds the moons' orbits: the same run draws the same system after a reload. */
   systemSeed: number;
+  /**
+   * Where the body is on the ladder: the stage's index plus how far towards the next. The view
+   * stands further back the higher it is; see `camera.ts`.
+   */
+  ladder: number;
 }
 
 export interface FieldHandle {
@@ -251,6 +257,8 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
   nebula.blendMode = 'add';
   nebula.alpha = 0;
   let nebulaSeed = -1;
+  /** The cloud's size at the start of a run, which the view's distance shrinks. Set by `layout`. */
+  let nebulaScale = 1;
   let nebulaTarget = 0;
 
   const field = new ParticleContainer({
@@ -377,6 +385,7 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     sea: 0,
     arid: 0,
     systemSeed: 1,
+    ladder: 0,
   };
 
   /** 0..1, how much ring system there is: rings gather, and fade, over a few seconds. */
@@ -399,6 +408,8 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     particleCount: rates.particleCount,
     width: rates.width,
     tilt: rates.tilt,
+    // Where the view stands, which eases more slowly still: a step back, not a cut.
+    ...cameraAt(0),
   };
 
   const geo: FieldGeometry = {
@@ -530,7 +541,7 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     sky.layout(width, height, rates.reducedMotion);
     nebula.position.set(geo.centreX, geo.centreY);
     // The texture is 256 pixels across; the cloud should overfill the screen.
-    nebula.scale.set((Math.hypot(width, height) * 1.15) / 256);
+    nebulaScale = (Math.hypot(width, height) * 1.15) / 256;
     halo.position.set(geo.centreX, geo.centreY);
     core.position.set(geo.centreX, geo.centreY);
     corePrevious.position.set(geo.centreX, geo.centreY);
@@ -626,6 +637,12 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     shown.particleCount += (rates.particleCount - shown.particleCount) * k;
     shown.width += (rates.width - shown.width) * k;
     shown.tilt += (rates.tilt - shown.tilt) * k;
+    const camera = cameraAt(rates.ladder);
+    const kCamera = 1 - Math.exp(-0.15 * dt);
+    shown.zoom += (camera.zoom - shown.zoom) * kCamera;
+    shown.cloud += (camera.cloud - shown.cloud) * kCamera;
+    const zoom = shown.zoom;
+    nebula.scale.set(nebulaScale * shown.cloud);
     // A change of class does not fade from one colour to the next: the new temperature spreads
     // across the star from its middle. So the colour it had is kept for the sweep to replace,
     // and the new one is taken at once.
@@ -644,9 +661,14 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
 
     // Trajectory and lifetime come from the stage. They apply at spawn, so they do not need
     // easing — new particles simply start behaving like the stage you are now in.
+    //
+    // And from where the view stands. Seen from further back the same fall is smaller and
+    // slower on screen: gravity by the square of the zoom makes every speed scale with it,
+    // and a particle lives as much longer as it is slower, so it still gets where it is going.
     tuning.captureTangential = rates.orbit;
     tuning.captureDrag = rates.drag;
-    tuning.lifetime = rates.lifetime;
+    tuning.lifetime = rates.lifetime / zoom;
+    tuning.gravity = DEFAULT_TUNING.gravity * zoom * zoom;
 
     const particleTint = pack(shown.particle);
     const coreTint = pack(shown.core);
@@ -659,7 +681,10 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
         Math.max(MIN_VISUAL_SPAWN, rates.spawnRate) * shown.particleCount,
       ) *
       (rates.reducedMotion ? 0.4 : 1) *
-      Math.max(0, Math.min(1, rates.density));
+      Math.max(0, Math.min(1, rates.density)) *
+      // Living longer, fewer are needed to keep the same number in flight; but seen from
+      // further back a field should look finer, not barer, so not that many fewer.
+      Math.sqrt(zoom);
 
     // The body comes and goes slowly: a star let go fades out from under its shell, and the
     // next run's first speck of dust fades in.
@@ -678,7 +703,8 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
 
     geo.coreRadius = lerp(CORE_MIN_RADIUS, CORE_MAX_RADIUS, shown.scale);
     // Never inside the core itself, whatever a stage asks for.
-    geo.spawnRadius = Math.max(geo.coreRadius * 2.5, geo.viewRadius * shown.width);
+    // Further back, the field the body draws from fills more of the view.
+    geo.spawnRadius = Math.max(geo.coreRadius * 2.5, geo.viewRadius * Math.min(1, shown.width / Math.sqrt(zoom)));
 
     pool.emit(fieldDt, emission, geo, tuning, rates.captureFraction);
     pool.update(fieldDt, geo, tuning, pulseStrength);
@@ -729,7 +755,7 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       sprite.y = geo.centreY + ((pool.y[i] as number) - geo.centreY) * squash;
       sprite.tint = particleTint;
 
-      const s = (pool.size[i] as number) * 0.035 * shown.particleSize;
+      const s = (pool.size[i] as number) * 0.035 * shown.particleSize * zoom;
       let alpha = pool.alpha[i] as number;
       let lit = coreLight;
       if (shading) {
@@ -925,6 +951,7 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
         centreX: geo.centreX,
         centreY: geo.centreY,
         radius,
+        zoom,
         squash,
         time,
         moons: rates.moons,

@@ -27,6 +27,8 @@ import { STAGES, type Stage } from '../src/sim/stages';
  *   &moons=5             that many moons orbiting the body
  *   &rings               a ring system
  *   &world=desert        the planet's fork (or ocean)
+ *   &ladder=9            where the view stands, as a point on the ladder (default: the stage's)
+ *   &spawn=150           how fast things fall in; late in a real run it is much faster than 30
  */
 
 const parent = document.getElementById('field') as HTMLElement;
@@ -63,7 +65,7 @@ function looked(base: FieldRates, look: Stage['look']): FieldRates {
 
 const rates: FieldRates = looked(
   {
-    spawnRate: 30,
+    spawnRate: Number(params.get('spawn') ?? 30),
     captureFraction: 0.45,
     coreScale: scale,
     budget: 1200,
@@ -75,6 +77,8 @@ const rates: FieldRates = looked(
     sea: params.get('world') === 'desert' ? -0.16 : params.get('world') === 'ocean' ? 0.08 : 0,
     arid: params.get('world') === 'desert' ? 1 : 0,
     systemSeed: Number(params.get('seed') ?? 7),
+    // Where the view stands: the stage's own, unless &ladder= says otherwise.
+    ladder: Number(params.get('ladder') ?? STAGES.indexOf(stage)),
   } as FieldRates,
   stage.look,
 );
@@ -140,7 +144,8 @@ if (promoteTo) {
       label.textContent = `${promoteTo.name}  ·  ${promoteTo.look.body}`;
       // A star keeps its moons and loses its rings, as in the game.
       const rings = promoteTo.look.body === 'star' ? false : rates.rings;
-      field.setRates(looked({ ...rates, coreScale: promoteTo.look.scale, rings }, promoteTo.look));
+      const ladder = STAGES.indexOf(promoteTo);
+      field.setRates(looked({ ...rates, coreScale: promoteTo.look.scale, rings, ladder }, promoteTo.look));
     }, turnDelay(kind) * 1000);
   }, Number(params.get('at') ?? 2) * 1000);
 }

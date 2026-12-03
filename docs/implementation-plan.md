@@ -23,6 +23,7 @@ src/
     moment.ts          # a promotion as a timeline: gather, stillness, turn; First Light;
                        # and the signatures: rounding, the swallow, a change of class
     orbits.ts          # the system round the body: moons and rings
+    camera.ts          # how far back the view stands as the body grows
     release.ts         # a shell of gas or a supernova, and the light rising to its place
     nebula.ts          # the cloud's nebula and the shell, generated on a canvas
     shading.ts         # the GLSL: a shared impostor preamble + one surface per BodyKind

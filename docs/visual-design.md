@@ -156,7 +156,7 @@ Costs are rough: **S** is an afternoon, **M** is a day or two, **L** is a week o
 
 | # | Idea | Cost | Buys | Verdict |
 |---|---|---|---|---|
-| C1 | **Slow zoom out as the core climbs** | M | The core stays a constant fraction of the frame while the *field* grows around it, which is how scale is actually communicated | **Strong candidate.** The single best answer to "the late game does not feel bigger" |
+| C1 | ~~**Slow zoom out as the core climbs**~~ — **done** | M | The core stays a constant fraction of the frame while the *field* grows around it, which is how scale is actually communicated | Built as a view that follows mass: it barely moves through the rocky stages and steps back across the stars, to about half as close at the top. The body keeps its size; what falls in gets smaller and slower and fills a wider field, the planets become specks beside it, and the run's cloud shrinks to a shape behind it |
 | C2 | **A scale reference** — a faint ring at a known distance, labelled | S | Turns an abstract field into a measured one | Do it in the Progress tab, not in the field. The field should not carry labels |
 | C3 | **Screen shake on promotion** | S | — | **No.** There is no camera. It is the most common "juice" reflex and it is wrong here |
 | C4 | **Free pan and zoom** | M | Player agency | No. It would need LOD, culling and a minimap, and this is a game you leave running |

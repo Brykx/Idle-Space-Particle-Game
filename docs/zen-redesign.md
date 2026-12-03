@@ -237,6 +237,12 @@ and this is that sentence taken literally.
   *A change of class*: a star's new temperature comes up from the middle of its disc and
   spreads to the limb. And the step past eight solar masses, after which a star can only end
   in a supernova, rings a heavier bell.
+- **The view steps back as you grow.** A supergiant drawn at nearly the size of a red dwarf
+  was only a bigger, bluer ball, so the view pulls back instead: the body keeps its size, and
+  everything round it is seen from further away — smaller and slower infall over a wider
+  field, planets that are specks beside it, the cloud it came from shrunk to a shape behind
+  it. It follows mass rather than stages, so it never jumps, and it does almost all of its
+  work across the stars.
 - **A new star arrives in your sky.** When the light reaches its place it flares, a ring opens
   round it, its name and class fade in beside it, and a ripple brightens the rest of your
   stars outwards from it, nearest first.

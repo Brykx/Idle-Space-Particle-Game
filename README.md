@@ -26,6 +26,9 @@ decide what it is: an ocean world or a desert, and a ringed giant or one with fi
 They are already answered by the cloud and yours to change while they are open; none of it
 touches the economy, and every star in your sky is listed with what it was.
 
+**The view steps back as it grows,** so a blue supergiant towers over the field it is
+swallowing instead of being a bigger ball.
+
 **Promotions are moments.** The field holds its breath, and the new body arrives with its
 name and a bell. Where the physics is the event, you see it: the asteroid pulls itself round,
 molten, and cools into a protoplanet; a gas envelope gathers round the planet and swallows

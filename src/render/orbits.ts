@@ -72,6 +72,8 @@ export interface SystemFrame {
   centreY: number;
   /** The body's radius on screen, which the whole system is measured in. */
   radius: number;
+  /** Where the view stands: further back, the moons are specks beside the body. */
+  zoom: number;
   /** How flattened the plane is on screen: 1 face-on. */
   squash: number;
   /** The field's own clock, which slows through a moment's stillness. */
@@ -184,7 +186,7 @@ export function createSystem(): SystemLayer {
         moon.quad.mesh.position.set(f.centreX + x, f.centreY + y * f.squash);
         // Larger than anything falling in, so a moon reads as a moon: a smooth ball with a
         // terminator, not one more rock.
-        const size = Math.min(12, Math.max(3, orbit.size * f.radius));
+        const size = Math.min(12, Math.max(2.5, orbit.size * f.radius * Math.sqrt(f.zoom)));
         moon.quad.mesh.scale.set(size);
 
         const u = moon.quad.uniforms;
