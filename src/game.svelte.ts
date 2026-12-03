@@ -92,6 +92,16 @@ function accentOf(rgb: number): string {
 import { deserialize, exportSave as exportSaveString, importSave, serialize } from './sim/save';
 import { clearSave, readSave, writeSave } from './storage';
 import { createField, type FieldHandle, type MomentKind, type SkyStar } from './render/Field';
+import {
+  FORK_STAGE,
+  chooseFork,
+  giantOf,
+  openFork,
+  systemAt,
+  systemWords,
+  worldOf,
+  type ForkId,
+} from './sim/system';
 import { turnDelay } from './render/moment';
 import { createAmbience, type Ambience } from './audio/ambience';
 
@@ -196,10 +206,20 @@ export interface CloudView {
   hue: number;
 }
 
+/** A fork on offer in the caption: already answered, and yours to change while it is open. */
+export interface ForkView {
+  id: ForkId;
+  /** What it is about, in a word or two. */
+  ask: string;
+  options: Array<{ id: string; label: string; chosen: boolean }>;
+}
+
 export interface StarView {
   id: number;
   name: string;
   className: string;
+  /** What it was on the way, in a line: its world, and its giant. Empty for older stars. */
+  system: string;
   letter: string;
   colour: string;
   /** The day you made it. */
@@ -255,6 +275,8 @@ export interface View {
   captionNext: string;
   /** A current that can be begun right now, offered in the caption. Null when there is none. */
   beginnable: { id: UpgradeId; name: string; cost: string } | null;
+  /** The fork open at this stage, if one is. */
+  fork: ForkView | null;
 
   stageName: string;
   stageAnalogue: string;
@@ -374,6 +396,7 @@ function emptyView(): View {
     hairline: 0,
     captionNext: '',
     beginnable: null,
+    fork: null,
     stageName: '',
     stageAnalogue: '',
     stageFraction: 0,
@@ -691,6 +714,30 @@ function createGame() {
     view.momentPhase = '';
   }
 
+  /** A fork as the caption offers it, with the answer it already has marked. */
+  function forkView(id: ForkId, cloud: NonNullable<GameState['cloud']>): ForkView {
+    if (id === 'world') {
+      const world = worldOf(cloud);
+      return {
+        id,
+        ask: 'This world',
+        options: [
+          { id: 'ocean', label: 'Ocean', chosen: world === 'ocean' },
+          { id: 'desert', label: 'Desert', chosen: world === 'desert' },
+        ],
+      };
+    }
+    const giant = giantOf(cloud);
+    return {
+      id,
+      ask: 'Around it',
+      options: [
+        { id: 'rings', label: 'Rings', chosen: giant === 'rings' },
+        { id: 'moons', label: 'Moons', chosen: giant === 'moons' },
+      ],
+    };
+  }
+
   // ---------------------------------------------------------------- the view
 
   function refreshView(): void {
@@ -777,6 +824,10 @@ function createGame() {
     view.releaseDiscovery = value.discovery;
     view.releasing = state.playTime < releasingUntil;
 
+    // --- the fork ------------------------------------------------------------------------
+    const forkId = openFork(cloud, shownStage());
+    view.fork = forkId && cloud ? forkView(forkId, cloud) : null;
+
     // --- the sky -----------------------------------------------------------------------
     view.stardust = formatStardust(state.stardust);
     view.skyBonus = `x${rates.skyMultiplier.toFixed(2)}`;
@@ -787,6 +838,7 @@ function createGame() {
           id: star.id,
           name: star.name,
           className: stage.name,
+          system: systemWords(star.world, star.giant),
           letter: stage.spectral ?? '',
           colour: css(stage.look.core),
           made: new Date(star.releasedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }),
@@ -997,7 +1049,12 @@ function createGame() {
     if (!field) return;
     noticePromotion();
     const rates = deriveRates(state);
+    const shown = shownStage();
     const { look } = stageAt(shownStage());
+    const system = systemAt(state.cloud, shown);
+    // A planet's fork, from the planet on: it is the planet under the swallow too.
+    const desert = state.cloud !== null && shown >= FORK_STAGE.world && worldOf(state.cloud) === 'desert';
+    const ocean = state.cloud !== null && shown >= FORK_STAGE.world && !desert;
 
     // What kind of cloud it is changes what falls in, and only that: an icy cloud is a fine
     // pale snow, a ferrous one is dark and heavy, a turning one swings round before it drops.
@@ -1046,6 +1103,11 @@ function createGame() {
       // stillness. Square-rooted so the thinning is visible before the very end.
       density: rates.complete ? 0 : Math.sqrt(rates.remaining),
       present: state.cloud !== null,
+      moons: system.moons,
+      rings: system.rings,
+      sea: ocean ? 0.08 : desert ? -0.16 : 0,
+      arid: desert ? 1 : 0,
+      systemSeed: state.cloud?.seed ?? 1,
     });
     refreshSound();
   }
@@ -1258,6 +1320,14 @@ function createGame() {
         body: `${stageAt(safeStageIndex(done.star.stage)).name}. It leaves ${FATE_WORDS[done.fate]}. ${formatStardust(paid)} stardust${done.discovery ? ', for a discovery among it' : ''}.`,
       });
       showNextAnnouncement();
+      save();
+      refreshView();
+      refreshField();
+    },
+
+    /** Answer the fork that is open: an ocean world or a desert, rings or moons. */
+    chooseFork(fork: ForkId, option: string): void {
+      if (!chooseFork(state, fork, option)) return;
       save();
       refreshView();
       refreshField();

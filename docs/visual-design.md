@@ -134,8 +134,8 @@ Costs are rough: **S** is an afternoon, **M** is a day or two, **L** is a week o
 
 | # | Idea | Cost | Buys | Verdict |
 |---|---|---|---|---|
-| B1 | **Rings on the gas giant** | S | The single most recognisable planetary silhouette there is | **Do it.** One more ellipse in the existing shader, with the shadow the planet casts on it |
-| B2 | **Moons** — one or two small bodies on stable orbits, appearing from Protoplanet up | M | Scale. A planet with a moon is unmistakably a planet | **Do it.** Also the cheapest way to make the core feel *inhabited* |
+| B1 | ~~**Rings on the gas giant**~~ — **done**, as a fork | S | The single most recognisable planetary silhouette there is | Ringlets with a division, in the field's plane, drawn in two halves either side of the planet; the planet's shadow on them and theirs on it. First Light blows them away |
+| B2 | ~~**Moons**~~ — **done** | M | Scale. A planet with a moon is unmistakably a planet | One at the Protoplanet, two at the Planet, two or five from the giant on, on Kepler-ish orbits in the field's plane. Lit by the distant sun until First Light and by the star after, so they show phases and cross its face dark |
 | B3 | **Terminator city lights on the world** | S | A beloved image, and it would foreshadow the Bounce vision's life phase | Hold for Phase 7. Using it now spends the idea early |
 | B4 | **Axial tilt per stage** | S | Bodies stop all spinning about the same vertical | Do it. Nearly free — it is one more constant in `toBody` |
 | B5 | ~~**A real supernova sequence**~~ — **done** | M | The one moment in the game that should be worth recording | Built as the release sequence, decided by the star's mass: a red dwarf rises; a shell of teal and rose gas round a white dwarf; or a flash and a fast shell and a neutron star. Then the star's light rises to its place in your sky |

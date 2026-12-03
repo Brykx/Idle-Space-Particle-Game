@@ -5,6 +5,7 @@ import { STARDUST_IDS, type StarRecord } from './sky';
 import { stageIndexFor } from './stages';
 import { ACHIEVEMENTS } from './achievements';
 import { TRAITS, capOf, firstCloud, isCloud, type Cloud, type Trait } from './clouds';
+import type { Forks } from './system';
 
 /**
  * Serialisation, migration, and the export string.
@@ -213,13 +214,34 @@ function asStarRecord(v: unknown): StarRecord | null {
     trait: (TRAITS as readonly string[]).includes(r.trait as string) ? (r.trait as Trait) : 'quiet',
     x: unit(r.x),
     y: unit(r.y),
+    ...(r.world === 'ocean' || r.world === 'desert' ? { world: r.world } : {}),
+    ...(r.giant === 'rings' || r.giant === 'moons' ? { giant: r.giant } : {}),
   };
+}
+
+/** The forks a run has answered, keeping only answers this build has. */
+function asForks(v: unknown): Forks | undefined {
+  if (typeof v !== 'object' || v === null) return undefined;
+  const f = v as Record<string, unknown>;
+  const forks: Forks = {};
+  if (f.world === 'ocean' || f.world === 'desert') forks.world = f.world;
+  if (f.giant === 'rings' || f.giant === 'moons') forks.giant = f.giant;
+  return forks.world || forks.giant ? forks : undefined;
 }
 
 /** Only the fields a cloud has, so a save cannot smuggle anything else into the state. */
 function asCloud(v: unknown): Cloud | null {
   if (!isCloud(v)) return null;
-  return { seed: v.seed >>> 0, name: v.name, ceiling: v.ceiling, pace: v.pace, trait: v.trait, hue: v.hue };
+  const forks = asForks((v as { forks?: unknown }).forks);
+  return {
+    seed: v.seed >>> 0,
+    name: v.name,
+    ceiling: v.ceiling,
+    pace: v.pace,
+    trait: v.trait,
+    hue: v.hue,
+    ...(forks ? { forks } : {}),
+  };
 }
 
 function asDecimal(v: unknown, fallback: string) {

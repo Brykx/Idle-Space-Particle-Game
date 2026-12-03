@@ -33,6 +33,24 @@
 
   <p class="next">{view.captionNext}</p>
 
+  <!-- A fork, already answered by the cloud's own leaning: it says which, and lets you change
+       it while the body is at this stage. Nothing waits on it. -->
+  {#if view.fork}
+    {@const fork = view.fork}
+    <p class="fork" data-testid="fork" data-fork={fork.id}>
+      <span class="ask">{fork.ask}</span>
+      {#each fork.options as option (option.id)}
+        <button
+          class="fork-option"
+          class:chosen={option.chosen}
+          aria-pressed={option.chosen}
+          data-option={option.id}
+          onclick={() => game.chooseFork(fork.id, option.id)}>{option.label}</button
+        >
+      {/each}
+    </p>
+  {/if}
+
   {#if view.choosing}
     <button class="pill" data-testid="caption-choose" onclick={() => onopen('sky')}>Choose a cloud</button>
   {:else if view.complete}
@@ -101,6 +119,34 @@
     font-size: 0.76rem;
     line-height: 1.45;
     color: var(--dimmer);
+  }
+
+  .fork {
+    display: flex;
+    align-items: baseline;
+    gap: 0.55rem;
+    margin: 0.35rem 0 0;
+    font-size: 0.76rem;
+    color: var(--dimmer);
+  }
+
+  .fork-option {
+    padding: 0;
+    border: none;
+    border-bottom: 1px solid transparent;
+    background: none;
+    font: inherit;
+    color: var(--dim);
+    transition: color 400ms ease, border-color 400ms ease;
+  }
+
+  .fork-option:hover {
+    color: var(--text);
+  }
+
+  .fork-option.chosen {
+    color: var(--accent);
+    border-bottom-color: color-mix(in srgb, var(--accent) 55%, transparent);
   }
 
   .pill {

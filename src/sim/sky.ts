@@ -20,6 +20,7 @@ import {
 } from './clouds';
 import { UPGRADE_IDS } from './upgrades';
 import type { GameState } from './state';
+import { giantOf, worldOf, type GiantFork, type WorldFork } from './system';
 
 /**
  * The sky: what a run leaves behind.
@@ -61,6 +62,9 @@ export interface StarRecord {
   /** Where it sits in the sky, 0..1 across and down. */
   x: number;
   y: number;
+  /** What it was on the way: its world, and its giant. Absent on stars made before forks. */
+  world?: WorldFork;
+  giant?: GiantFork;
 }
 
 /** Every star in the sky adds this to all mass, up to `SKY_BONUS_STARS` of them. */
@@ -188,6 +192,8 @@ export function release(s: GameState, now: number): Release | null {
     hue: cloud.hue,
     trait: cloud.trait,
     ...placeInSky(s),
+    world: worldOf(cloud),
+    giant: giantOf(cloud),
   };
 
   s.sky.push(star);

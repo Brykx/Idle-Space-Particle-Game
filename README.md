@@ -21,6 +21,11 @@ with its name and the day you made it, and every run after is played in front of
 before. Then you choose the next cloud — small and quick, or vast and slow — from three or
 more on offer.
 
+**It gathers a system on the way.** Moons from the protoplanet on, and two forks that
+decide what it is: an ocean world or a desert, and a ringed giant or one with five moons.
+They are already answered by the cloud and yours to change while they are open; none of it
+touches the economy, and every star in your sky is listed with what it was.
+
 **Promotions are moments.** The field holds its breath, and the new body arrives with its
 name and a bell. Where the physics is the event, you see it: the asteroid pulls itself round,
 molten, and cools into a protoplanet; a gas envelope gathers round the planet and swallows

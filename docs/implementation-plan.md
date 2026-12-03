@@ -13,6 +13,7 @@ src/
     economy.ts         # deriveRates(state) -> Rates ; tick(state, dt) ; the currents
     clouds.ts          # what a run condenses from: ceiling, pace, trait; the seeded offers
     sky.ts             # letting a star go, the catalogue, the bounded tree
+    system.ts          # the forks, and the moons and rings round the body
     forecast.ts        # "within the hour": runs a copy of the star to find out
     offline.ts         # catch-up integration + away summary
     save.ts            # serialize, deserialize, MIGRATIONS[]
@@ -21,6 +22,7 @@ src/
     sky.ts             # the turning night sky, your stars in it, and a new one arriving
     moment.ts          # a promotion as a timeline: gather, stillness, turn; First Light;
                        # and the signatures: rounding, the swallow, a change of class
+    orbits.ts          # the system round the body: moons and rings
     release.ts         # a shell of gas or a supernova, and the light rising to its place
     nebula.ts          # the cloud's nebula and the shell, generated on a canvas
     shading.ts         # the GLSL: a shared impostor preamble + one surface per BodyKind

@@ -24,6 +24,9 @@ import { STAGES, type Stage } from '../src/sim/stages';
  *                        ?stage=planet&promote=gasGiant        the swallow
  *                        ?stage=yellowDwarf&promote=whiteStar  a change of class
  *                        &at=8 starts it later, once the body has grown to its size.
+ *   &moons=5             that many moons orbiting the body
+ *   &rings               a ring system
+ *   &world=desert        the planet's fork (or ocean)
  */
 
 const parent = document.getElementById('field') as HTMLElement;
@@ -67,6 +70,11 @@ const rates: FieldRates = looked(
     reducedMotion: false,
     density: 1,
     present: true,
+    moons: Number(params.get('moons') ?? 0),
+    rings: params.has('rings'),
+    sea: params.get('world') === 'desert' ? -0.16 : params.get('world') === 'ocean' ? 0.08 : 0,
+    arid: params.get('world') === 'desert' ? 1 : 0,
+    systemSeed: Number(params.get('seed') ?? 7),
   } as FieldRates,
   stage.look,
 );
@@ -130,7 +138,9 @@ if (promoteTo) {
     });
     setTimeout(() => {
       label.textContent = `${promoteTo.name}  ·  ${promoteTo.look.body}`;
-      field.setRates(looked({ ...rates, coreScale: promoteTo.look.scale }, promoteTo.look));
+      // A star keeps its moons and loses its rings, as in the game.
+      const rings = promoteTo.look.body === 'star' ? false : rates.rings;
+      field.setRates(looked({ ...rates, coreScale: promoteTo.look.scale, rings }, promoteTo.look));
     }, turnDelay(kind) * 1000);
   }, Number(params.get('at') ?? 2) * 1000);
 }

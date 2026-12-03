@@ -14,6 +14,7 @@ import { createSky, type SkyStar } from './sky';
 import { createRelease, type ReleaseSpec } from './release';
 import { hueColour, makeGlare, makeNebula, makeRing, makeShell, RING_RADIUS } from './nebula';
 import { Moment, QUIET, signatureFor, type MomentKind } from './moment';
+import { createSystem } from './orbits';
 import type { BodyKind, GrainKind } from '../sim/stages';
 
 export type { SkyStar } from './sky';
@@ -68,6 +69,14 @@ export interface FieldRates {
   density: number;
   /** Whether there is a body at the centre at all. Between stars there is not. */
   present: boolean;
+  /** How many moons orbit the body, and whether it has a ring system. */
+  moons: number;
+  rings: boolean;
+  /** A planet's fork: how far its sea has risen or fallen, and how arid its land is. */
+  sea: number;
+  arid: number;
+  /** Seeds the moons' orbits: the same run draws the same system after a reload. */
+  systemSeed: number;
 }
 
 export interface FieldHandle {
@@ -329,8 +338,14 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     sprite.visible = false;
   }
 
-  app.stage.addChild(sky.view, nebula, field, flood, wave, halo, corePrevious, core, occluder);
+  /** Moons and rings: drawn by shader, so only where the bodies are. */
+  const system = bodies ? createSystem() : null;
+
+  app.stage.addChild(sky.view, nebula, field, flood, wave, halo, corePrevious, core);
+  if (system) app.stage.addChild(system.back);
+  app.stage.addChild(occluder);
   if (bodies) app.stage.addChild(bodies.view);
+  if (system) app.stage.addChild(system.front);
   app.stage.addChild(spark, flare, release.view, fieldFront, effects, sky.overlay);
 
   // --- state -------------------------------------------------------------------------
@@ -357,7 +372,18 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     reducedMotion: false,
     density: 1,
     present: true,
+    moons: 0,
+    rings: false,
+    sea: 0,
+    arid: 0,
+    systemSeed: 1,
   };
+
+  /** 0..1, how much ring system there is: rings gather, and fade, over a few seconds. */
+  let ringLevel = 0;
+  /** A planet's surface, easing to its fork when it is chosen. */
+  let sea = 0;
+  let arid = 0;
 
   /** 0..1, how much of a body there is at the centre. Eases, so a star leaves gradually. */
   let presence = 1;
@@ -612,6 +638,9 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     }
     easeColour(shown.core, rates.coreColour, k);
     easeColour(shown.particle, rates.particleColour, k);
+    sea += (rates.sea - sea) * k;
+    arid += (rates.arid - arid) * k;
+    ringLevel += ((rates.rings ? 1 : 0) - ringLevel) * (1 - Math.exp(-0.5 * dt));
 
     // Trajectory and lifetime come from the stage. They apply at spawn, so they do not need
     // easing — new particles simply start behaving like the stage you are now in.
@@ -840,11 +869,17 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       // The sprite bodies fill 94% of a 256px texture, so their drawn radius is 120 * scale.
       // The shader bodies inherit that number so the ladder keeps one sense of size.
       const radius = coreScale * 120;
+      // First Light's light front blows the rings outward and away as it crosses them.
+      const disperse = m.frontLights && m.front !== null ? m.front : 0;
       const body: Omit<BodyState, 'alpha'> = {
         radius,
         tint: coreTint,
         flash: warmth * 0.35 + m.bodyGlow,
         time: rates.reducedMotion ? 0 : time,
+        sea,
+        arid,
+        ringShade: ringLevel * (1 - disperse),
+        ringSquash: squash,
       };
 
       // Rounded Off is drawn on the rock and the world both: the rock starts to glow while it is
@@ -885,6 +920,28 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
         }
       }
       bodies.end();
+
+      system?.frame(dt, {
+        centreX: geo.centreX,
+        centreY: geo.centreY,
+        radius,
+        squash,
+        time,
+        moons: rates.moons,
+        rings: ringLevel,
+        disperse,
+        tint: coreTint,
+        // What lights a moon is what lights the rocks: the core once it is a star, the distant
+        // sun before, and at First Light whichever side of the front the moon is on.
+        lightAt: (planeRadius: number): number =>
+          m.frontLights
+            ? frontRadius < 0
+              ? 0
+              : Math.max(0, Math.min(1, (frontRadius - planeRadius) / FRONT_SOFT + 0.5))
+            : coreLight,
+        presence,
+        reducedMotion: rates.reducedMotion,
+      });
 
       core.alpha = 0;
       corePrevious.alpha = 0;
@@ -999,6 +1056,7 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     setRates(next: FieldRates): void {
       const budgetChanged = next.budget !== rates.budget;
       const motionChanged = next.reducedMotion !== rates.reducedMotion;
+      if (next.systemSeed !== rates.systemSeed) system?.setSeed(next.systemSeed);
       // The game shows the new body by its own clock; the wave leaves when it does.
       if (moment && (next.body !== rates.body || next.coreColour !== rates.coreColour)) moment.turnNow();
       if (next.reducedMotion) moment = null;

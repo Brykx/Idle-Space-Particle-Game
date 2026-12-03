@@ -1,4 +1,5 @@
 import type { Num } from './numbers';
+import type { Forks } from './system';
 import { IGNITION_STAGE, SUMMIT_STAGE, ceilingMass, classIndexOf, stageAt, stageOfClass } from './stages';
 
 /**
@@ -98,6 +99,8 @@ export interface Cloud {
   trait: Trait;
   /** Hue of the nebula, in degrees. */
   hue: number;
+  /** What you said at the forks along the way, where you said anything. See `system.ts`. */
+  forks?: Forks;
 }
 
 /**
