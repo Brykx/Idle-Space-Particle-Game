@@ -21,6 +21,13 @@ with its name and the day you made it, and every run after is played in front of
 before. Then you choose the next cloud — small and quick, or vast and slow — from three or
 more on offer.
 
+**Promotions are moments.** The field holds its breath, and the new body arrives with its
+name and a bell. Where the physics is the event, you see it: the asteroid pulls itself round,
+molten, and cools into a protoplanet; a gas envelope gathers round the planet and swallows
+it; a star's new temperature spreads across it from the middle. Once a run, when the core
+ignites, the screen goes dark first, and the new star's light crosses the field and turns
+every rock towards it.
+
 **The rest is quiet.** Each upgrade is a *current*: begun once by hand, after which it flows
 by itself, buying whatever repays itself soonest and leaving alone whatever would not. The
 screen is the field and a single caption — the stage, the mass in words, a hairline, and a
@@ -45,7 +52,7 @@ npm run dev        # http://localhost:5173
 | `npm run test:e2e` | Browser tests (Playwright), including a phone viewport and the audio |
 | `npm run build` | Production bundle into `dist/` |
 | `npm run balance` | Pacing report: the first star stage by stage, and whole careers on a calendar |
-| `npm run bodies` | A gallery of every body, release and sky, at `/bodies.html?stage=…` |
+| `npm run bodies` | A gallery of every body, release, sky and promotion, at `/bodies.html?stage=…` |
 
 ## How it is put together
 

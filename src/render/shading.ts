@@ -25,6 +25,14 @@ import type { BodyKind } from '../sim/stages';
 /** Upper-left and slightly towards the viewer. One light, for the whole ladder. */
 const LIGHT = 'vec3(-0.52, -0.58, 0.63)';
 
+/**
+ * The rock's seed and the way it turns. Rounded Off hands a molten rock over to the world, and
+ * the world draws the cooling seams with these, so they carry on across the handover in the
+ * same places rather than jumping to a pattern of the world's own.
+ */
+const ROCK_SEED = 4.1;
+const ROCK_TURN = '0.026, 0.5';
+
 const PREAMBLE = `#version 300 es
 precision highp float;
 
@@ -40,6 +48,18 @@ uniform float uEdge;
 uniform float uExtent;
 uniform vec3 uTint;
 uniform float uSeed;
+
+// The signature moments. Each kind reads only its own, and at rest each is at the value that
+// leaves the body exactly as it always was.
+/** A rock pulling itself round: 0 lumpy, 1 a sphere. And the heat of it, glowing in the seams. */
+uniform float uRound;
+uniform float uHeat;
+/** A gas envelope still gathering round a planet: 1 is a whole gas giant. The planet's radius inside it, in body radii. */
+uniform float uEnvelope;
+uniform float uInner;
+/** A star changing class: 1 when the new temperature has reached everywhere, and the colour it is replacing. */
+uniform float uSweep;
+uniform vec3 uFrom;
 
 const vec3 LIGHT = normalize(${LIGHT});
 
@@ -134,13 +154,17 @@ vec3 sphereNormal(vec2 p, float d) {
  * same trip. Shading a turning body in view space means its own features are lit from a
  * direction that drifts as it rotates; doing it in body space keeps the sun where it is.
  */
-mat3 toBody(float rate, float tilt) {
+mat3 toBodyAt(float rate, float tilt, float seed) {
   float ct = cos(tilt), st = sin(tilt);
   mat3 T = mat3(1.0, 0.0, 0.0, 0.0, ct, st, 0.0, -st, ct);
-  float a = uTime * rate + uSeed;
+  float a = uTime * rate + seed;
   float ca = cos(a), sa = sin(a);
   mat3 S = mat3(ca, 0.0, -sa, 0.0, 1.0, 0.0, sa, 0.0, ca);
   return S * T;
+}
+
+mat3 toBody(float rate, float tilt) {
+  return toBodyAt(rate, tilt, uSeed);
 }
 `;
 
@@ -185,12 +209,14 @@ float rockHeight(vec3 b) {
 
 vec4 shade(vec2 p, float d) {
   if (d > 1.45) return vec4(0.0);
-  mat3 M = toBody(0.026, 0.5);
+  mat3 M = toBody(${ROCK_TURN});
 
   // Guess the direction this pixel looks along, ask the lump field how far away the surface
   // is that way, and test against that instead of against a circle.
   vec3 gb = M * sphereNormal(p, min(d, 0.999));
-  float R = 1.0 + (fbm3(gb * 1.6) - 0.5) * 0.34;
+  // Heavy enough, a rock's own gravity pulls the lumps down until it is round: the outline
+  // relaxes to a circle and the relief slumps with it.
+  float R = 1.0 + (fbm3(gb * 1.6) - 0.5) * 0.34 * (1.0 - uRound);
   float cov = disc(d, R);
   if (cov <= 0.0) return vec4(0.0);
 
@@ -204,7 +230,7 @@ vec4 shade(vec2 p, float d) {
   float e = 0.045;
   float h = rockHeight(b);
   vec3 nb = normalize(
-    b - (t1 * (rockHeight(b + t1 * e) - h) + t2 * (rockHeight(b + t2 * e) - h)) * 2.4);
+    b - (t1 * (rockHeight(b + t1 * e) - h) + t2 * (rockHeight(b + t2 * e) - h)) * 2.4 * (1.0 - 0.7 * uRound));
 
   // Regolith scatters back towards the light rather than falling off like a billiard ball,
   // which is why the moon is a flat disc at full and not a shaded ball.
@@ -214,6 +240,15 @@ vec4 shade(vec2 p, float d) {
   vec3 albedo = mix(uTint * 0.52, uTint * 1.08 + vec3(0.04), fbm3(b * 9.0));
   vec3 col = albedo * (diff * ao + 0.030);
   col += uFlash * 0.30 * albedo;
+
+  // Pulling itself round melts it. The heat shows first along the creases, where the crust is
+  // thinnest, and then as a dull glow through all of it; on the night side as much as the day,
+  // because it is the rock's own light.
+  if (uHeat > 0.0) {
+    float seam = smoothstep(0.84, 0.97, crease(b * 3.4 + vec3(uSeed)));
+    vec3 molten = vec3(1.0, 0.40, 0.10);
+    col += molten * uHeat * (seam * 1.25 + 0.12 + 0.10 * uRound);
+  }
   return vec4(col, cov);
 }
 `;
@@ -268,6 +303,14 @@ vec4 shade(vec2 p, float d) {
   // The rim is the atmosphere seen edge on, so it is thickest and brightest at the limb.
   col += sky * pow(1.0 - mu, 3.4) * (0.22 + clamp(ndl + 0.3, 0.0, 1.0)) * 0.95;
   col += uFlash * 0.30 * ground;
+
+  // A protoplanet is born molten. Rounded Off hands it over still glowing along the seams the
+  // rock had, in the same places, and it cools while you watch into the world it will be.
+  if (uHeat > 0.0) {
+    vec3 rb = toBodyAt(${ROCK_TURN}, ${ROCK_SEED.toFixed(1)}) * n;
+    float seam = smoothstep(0.84, 0.97, crease(rb * 3.4 + vec3(${ROCK_SEED.toFixed(1)})));
+    col += vec3(1.0, 0.40, 0.10) * uHeat * (seam * 1.1 + 0.10);
+  }
   return vec4(mix(glow, col, cov), max(cov, air * 0.55));
 }
 `;
@@ -285,7 +328,7 @@ float clouds(vec3 b, vec3 flow) {
 
 vec4 shade(vec2 p, float d) {
   float t = max(0.0, d - 1.0);
-  float air = exp(-t * 13.0);
+  float air = exp(-t * 13.0) * uEnvelope;
   vec3 haze = uTint * 0.45 + vec3(0.30, 0.43, 0.60);
 
   vec3 n = sphereNormal(p, min(d, 1.0));
@@ -294,6 +337,17 @@ vec4 shade(vec2 p, float d) {
 
   float cov = disc(d, 1.0);
   if (cov <= 0.0) return vec4(glow, air * 0.45);
+
+  // An envelope still gathering is gas, not yet a cloud deck: you see the planet through it,
+  // and see the most of it at the limb, where a line of sight crosses the most gas. Inside the
+  // planet's own disc the line stops at its surface. Near the end the haze closes into the
+  // deck a gas giant shows, limb and all.
+  float env = 1.0;
+  if (uEnvelope < 1.0) {
+    float front = sqrt(max(0.0, 1.0 - d * d));
+    float path = d < uInner ? front - sqrt(max(0.0, uInner * uInner - d * d)) : 2.0 * front;
+    env = mix(1.0 - exp(-path * uEnvelope * 14.0), 1.0, smoothstep(0.75, 1.0, uEnvelope));
+  }
 
   mat3 M = toBody(0.075, 0.22);
   vec3 b = M * n;
@@ -326,7 +380,7 @@ vec4 shade(vec2 p, float d) {
   vec3 col = albedo * (diff * limb + 0.045);
   col += haze * pow(1.0 - mu, 3.2) * (0.28 + 1.25 * clamp(dot(n, LIGHT) + 0.35, 0.0, 1.0));
   col += uFlash * 0.35 * (albedo + vec3(0.2));
-  return vec4(mix(glow, col, cov), max(cov, air * 0.45));
+  return vec4(mix(glow, col, cov), max(cov * env, (1.0 - cov) * air * 0.45));
 }
 `;
 
@@ -396,13 +450,24 @@ float spotField(vec3 b) {
 }
 
 vec4 shade(vec2 p, float d) {
+  // A change of class. The new temperature comes up from the middle of the disc and spreads to
+  // the limb and then out through the corona, along a front as uneven as the convection
+  // carrying it; everything below reads the colour here, so the granules and spots change
+  // with it.
+  vec3 tint = uTint;
+  if (uSweep < 1.0) {
+    float reach = d < 1.0 ? 1.0 - sqrt(1.0 - d * d) : 1.0 + (d - 1.0) * 0.5;
+    float front = uSweep * 1.95 - 0.25 + (fbm2(vec3(p * 2.6, uSeed)) - 0.5) * 0.35;
+    tint = mix(uFrom, uTint, 1.0 - smoothstep(front - 0.12, front + 0.12, reach));
+  }
+
   float t = max(0.0, d - 1.0);
   float ang = atan(p.y, p.x);
 
   // How hot the star is, read from its own colour: 0 for a red dwarf, about 0.4 for the Sun,
   // 1 for a blue supergiant. The colours are blackbody colours, so this is the temperature in
   // all but units, and everything below that should change along the main sequence reads it.
-  float heat = smoothstep(-0.75, 0.40, uTint.b - uTint.r);
+  float heat = smoothstep(-0.75, 0.40, tint.b - tint.r);
 
   // The corona reaches further along some directions than others, and the pattern turns
   // over slowly enough that you only notice by looking away and back.
@@ -422,8 +487,8 @@ vec4 shade(vec2 p, float d) {
   // Hot stars blow their gas away as a wind rather than holding it up in loops, so the
   // prominences thin out towards the blue end and what light there is shifts blue with them.
   loops *= 1.0 - 0.7 * heat;
-  vec3 hotAir = uTint * 1.15 + mix(vec3(0.22, 0.09, 0.02), vec3(0.02, 0.06, 0.18), heat);
-  vec3 flame = uTint * 0.85 + mix(vec3(0.30, 0.02, 0.0), vec3(0.04, 0.06, 0.20), heat);
+  vec3 hotAir = tint * 1.15 + mix(vec3(0.22, 0.09, 0.02), vec3(0.02, 0.06, 0.18), heat);
+  vec3 flame = tint * 0.85 + mix(vec3(0.30, 0.02, 0.0), vec3(0.04, 0.06, 0.20), heat);
   vec3 outer = hotAir * (corona + chromo) + flame * loops;
   float outerA = clamp(corona * 0.9 + chromo + loops * 0.8, 0.0, 1.0);
 
@@ -465,9 +530,9 @@ vec4 shade(vec2 p, float d) {
   // How far the limb reddens depends on the temperature too. On a red dwarf the cooler gas is
   // ember red; on the Sun it is only gold; on a blue star the whole ramp stays near white,
   // and multiplying a blue tint by the red dwarf's ramp is what made one look beige.
-  vec3 cold = uTint * mix(vec3(0.80, 0.30, 0.09), vec3(0.80, 0.80, 0.92), heat);
-  vec3 warm = uTint * mix(vec3(1.12, 0.82, 0.44), vec3(1.0, 1.0, 1.04), heat);
-  vec3 hot = mix(uTint, vec3(1.0), 0.50) * 1.05;
+  vec3 cold = tint * mix(vec3(0.80, 0.30, 0.09), vec3(0.80, 0.80, 0.92), heat);
+  vec3 warm = tint * mix(vec3(1.12, 0.82, 0.44), vec3(1.0, 1.0, 1.04), heat);
+  vec3 hot = mix(tint, vec3(1.0), 0.50) * 1.05;
   vec3 col = bright < 0.56
     ? mix(cold, warm, smoothstep(0.16, 0.58, bright))
     : mix(warm, hot, smoothstep(0.54, 1.06, bright));
@@ -586,7 +651,7 @@ function shader(surface: string, extent: number, blend: 'add' | 'normal', seed: 
  */
 export const BODY_SHADERS: Record<BodyKind, BodyShader> = {
   mote: shader(MOTE, 2.0, 'add', 1.7),
-  rock: shader(ROCK, 1.5, 'normal', 4.1),
+  rock: shader(ROCK, 1.5, 'normal', ROCK_SEED),
   world: shader(WORLD, 1.35, 'normal', 9.3),
   gas: shader(GAS, 1.25, 'normal', 2.6),
   ember: shader(EMBER, 1.35, 'add', 6.4),

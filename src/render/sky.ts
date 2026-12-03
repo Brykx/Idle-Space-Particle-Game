@@ -1,4 +1,5 @@
-import { Container, Particle, ParticleContainer, Sprite, type Texture } from 'pixi.js';
+import { Container, Particle, ParticleContainer, Sprite, Text, type Texture } from 'pixi.js';
+import { RING_RADIUS } from './nebula';
 
 /**
  * The night sky, and your stars in it.
@@ -20,10 +21,25 @@ export interface SkyStar {
   colour: number;
   /** 0 for a red dwarf through 6 for a blue supergiant. Hotter stars are brighter. */
   heat: number;
+  /** Shown beside it for a moment when it arrives. */
+  name?: string;
+  className?: string;
 }
 
 /** Seconds for the whole sky to turn once. */
 const TURN_SECONDS = 2 * 3600;
+
+/**
+ * The arrival of a new star, in seconds. The flare settles over the first few; the ripple
+ * runs through the rest of your sky at `RIPPLE_SPEED` pixels a second, each star brightening
+ * for `RIPPLE_PULSE` as it passes; the name stays long enough to read twice.
+ */
+const RIPPLE_SPEED = 320;
+const RIPPLE_DELAY = 0.7;
+const RIPPLE_PULSE = 1.5;
+const LABEL_IN = 0.6;
+const LABEL_HOLD = 5.5;
+const LABEL_OUT = 2.2;
 
 /**
  * The sky is generated, not authored, but it should not reshuffle itself every time the
@@ -44,30 +60,60 @@ function mixColour(a: number, b: number, t: number): number {
   return (m(16) << 16) | (m(8) << 8) | m(0);
 }
 
+const easeOut = (t: number) => 1 - Math.pow(1 - Math.max(0, Math.min(1, t)), 3);
+
 export interface SkyLayer {
   /** The turning frame. Add it to the stage under everything else. */
   view: Container;
+  /** What must stay upright while the sky turns — a new star's name. Add it above the field. */
+  overlay: Container;
   layout(width: number, height: number, reducedMotion: boolean): void;
   setStars(stars: SkyStar[]): void;
   /** Hide a star until something has brought it to its place. */
   hold(id: number | null): void;
+  /** A star has just arrived at its place: let it, and the sky round it, say so. */
+  welcome(id: number): void;
   /** Where a star currently is on screen, in the stage's coordinates. */
   screenPositionOf(id: number): { x: number; y: number } | null;
+  /** 0..1, how far the whole sky is dimmed. First Light darkens it, briefly. */
+  setDim(dim: number): void;
   frame(dt: number, reducedMotion: boolean): void;
 }
 
-export function createSky(textures: { star: Texture; glow: Texture }): SkyLayer {
+interface Placed {
+  glow: Sprite;
+  point: Sprite;
+  reveal: number;
+  /** Resting sizes, which the arrival scales from and returns to. */
+  size: number;
+  glowSize: number;
+  x: number;
+  y: number;
+}
+
+interface Arrival {
+  id: number;
+  t: number;
+  ring: Sprite;
+  label: Container | null;
+  /** When the ripple has passed every star and the name has gone. */
+  end: number;
+}
+
+export function createSky(textures: { star: Texture; glow: Texture; ring: Texture }): SkyLayer {
   const view = new Container();
   const background = new ParticleContainer({ dynamicProperties: {} });
   background.blendMode = 'add';
   const mine = new Container();
   view.addChild(background, mine);
+  const overlay = new Container();
 
   let width = 1;
   let height = 1;
   let stars: SkyStar[] = [];
   let held: number | null = null;
-  const placed = new Map<number, { glow: Sprite; point: Sprite; reveal: number }>();
+  let arrival: Arrival | null = null;
+  const placed = new Map<number, Placed>();
 
   /**
    * How far out your stars may sit: the whole of the turning disc, as the background does.
@@ -167,31 +213,102 @@ export function createSky(textures: { star: Texture; glow: Texture }): SkyLayer 
         point.anchor.set(0.5);
         point.blendMode = 'add';
         mine.addChild(glow, point);
-        sprites = { glow, point, reveal: star.id === held ? 0 : 1 };
+        sprites = { glow, point, reveal: star.id === held ? 0 : 1, size: 0, glowSize: 0, x: 0, y: 0 };
         placed.set(star.id, sprites);
       }
       const at = place(star);
       // Brighter than anything in the background, and brighter still the hotter the class:
       // a blue supergiant should be the first thing your eye finds in your own sky.
-      const size = 0.075 + star.heat * 0.008;
+      sprites.size = 0.075 + star.heat * 0.008;
+      sprites.glowSize = 0.09 + star.heat * 0.012;
+      sprites.x = at.x;
+      sprites.y = at.y;
       sprites.point.position.set(at.x, at.y);
-      sprites.point.scale.set(size);
       sprites.point.tint = mixColour(star.colour, 0xffffff, 0.25);
       sprites.glow.position.set(at.x, at.y);
-      sprites.glow.scale.set(0.09 + star.heat * 0.012);
       sprites.glow.tint = star.colour;
     }
   }
 
-  function applyReveal(): void {
-    for (const [, sprites] of placed) {
+  /**
+   * Every star's look for this frame: its reveal, and, while one is arriving, the flare on the
+   * newcomer and the ripple of light running outwards from it through the rest.
+   */
+  function applyLook(): void {
+    const newcomer = arrival ? placed.get(arrival.id) : undefined;
+    for (const [id, sprites] of placed) {
+      let grow = 0;
+      let glowUp = 0;
+      if (arrival && newcomer) {
+        if (id === arrival.id) {
+          // The newcomer: a flare that settles to its resting light over a few seconds.
+          grow = 1.6 * Math.exp(-arrival.t / 1.1);
+          glowUp = 3.2 * Math.exp(-arrival.t / 1.7);
+        } else {
+          // The rest: each brightens once as the ripple reaches it, nearest first.
+          const distance = Math.hypot(sprites.x - newcomer.x, sprites.y - newcomer.y);
+          const u = (arrival.t - RIPPLE_DELAY - distance / RIPPLE_SPEED) / RIPPLE_PULSE;
+          const pulse = u > 0 && u < 1 ? Math.sin(Math.PI * u) : 0;
+          grow = 0.4 * pulse;
+          glowUp = 2.2 * pulse;
+        }
+      }
+      // A point is already at full strength at rest, so it brightens by growing; the glow round
+      // it has room to rise.
       sprites.point.alpha = sprites.reveal;
-      sprites.glow.alpha = sprites.reveal * 0.32;
+      sprites.point.scale.set(sprites.size * (1 + grow));
+      sprites.glow.alpha = Math.min(1, sprites.reveal * 0.32 * (1 + glowUp));
+      sprites.glow.scale.set(sprites.glowSize * (1 + grow * 0.8));
     }
+  }
+
+  /** Where a star currently is on screen, in the stage's coordinates: placed, then turned. */
+  function screenPositionOf(id: number): { x: number; y: number } | null {
+    const star = stars.find((s) => s.id === id);
+    if (!star) return null;
+    const at = place(star);
+    const global = view.toGlobal({ x: at.x, y: at.y });
+    return { x: global.x, y: global.y };
+  }
+
+  function endArrival(): void {
+    if (!arrival) return;
+    mine.removeChild(arrival.ring);
+    arrival.ring.destroy();
+    if (arrival.label) {
+      overlay.removeChild(arrival.label);
+      arrival.label.destroy({ children: true });
+    }
+    arrival = null;
+  }
+
+  function makeLabel(star: SkyStar): Container | null {
+    if (!star.name) return null;
+    const resolution = Math.min(window.devicePixelRatio || 1, 2);
+    const label = new Container();
+    const name = new Text({
+      text: star.name,
+      style: { fontFamily: 'ui-sans-serif, system-ui, -apple-system, sans-serif', fontSize: 15, fill: 0xeef2ff, letterSpacing: 0.5 },
+      resolution,
+    });
+    label.addChild(name);
+    if (star.className) {
+      const className = new Text({
+        text: star.className.toUpperCase(),
+        style: { fontFamily: 'ui-sans-serif, system-ui, -apple-system, sans-serif', fontSize: 10, fill: 0x9aa6c8, letterSpacing: 1.6 },
+        resolution,
+      });
+      className.y = 20;
+      label.addChild(className);
+    }
+    label.alpha = 0;
+    overlay.addChild(label);
+    return label;
   }
 
   return {
     view,
+    overlay,
 
     layout(w: number, h: number, reducedMotion: boolean): void {
       width = w;
@@ -200,44 +317,92 @@ export function createSky(textures: { star: Texture; glow: Texture }): SkyLayer 
       view.position.set(w / 2, h / 2);
       rebuildBackground(reducedMotion);
       rebuildMine();
-      applyReveal();
+      applyLook();
     },
 
     setStars(next: SkyStar[]): void {
       stars = next;
       rebuildMine();
-      applyReveal();
+      applyLook();
     },
 
     hold(id: number | null): void {
-      if (held !== null && held !== id) {
-        const previous = placed.get(held);
-        if (previous) previous.reveal = Math.max(previous.reveal, 0.001);
-      }
       held = id;
       const sprites = id === null ? undefined : placed.get(id);
       if (sprites) sprites.reveal = 0;
-      applyReveal();
+      applyLook();
     },
 
-    screenPositionOf(id: number): { x: number; y: number } | null {
+    welcome(id: number): void {
       const star = stars.find((s) => s.id === id);
-      if (!star) return null;
-      const at = place(star);
-      const global = view.toGlobal({ x: at.x, y: at.y });
-      return { x: global.x, y: global.y };
+      const sprites = placed.get(id);
+      if (!star || !sprites) return;
+      endArrival();
+      if (held === id) held = null;
+      // It arrives whole: the flare is its appearance, so there is no fade to wait through.
+      sprites.reveal = 1;
+
+      const ring = new Sprite(textures.ring);
+      ring.anchor.set(0.5);
+      ring.blendMode = 'add';
+      ring.tint = star.colour;
+      ring.position.set(sprites.x, sprites.y);
+      ring.alpha = 0;
+      mine.addChild(ring);
+
+      // The ripple has to reach the farthest of your stars before the moment is over.
+      let farthest = 0;
+      for (const [, other] of placed) farthest = Math.max(farthest, Math.hypot(other.x - sprites.x, other.y - sprites.y));
+      const rippleEnd = RIPPLE_DELAY + farthest / RIPPLE_SPEED + RIPPLE_PULSE;
+
+      arrival = { id, t: 0, ring, label: makeLabel(star), end: Math.max(rippleEnd, LABEL_IN + LABEL_HOLD + LABEL_OUT, 4) };
+      applyLook();
+    },
+
+    screenPositionOf,
+
+    setDim(dim: number): void {
+      view.alpha = 1 - Math.max(0, Math.min(1, dim));
     },
 
     frame(dt: number, reducedMotion: boolean): void {
       view.rotation = reducedMotion ? 0 : ((Date.now() / 1000) % TURN_SECONDS) / TURN_SECONDS * Math.PI * 2;
-      // A star that has arrived fades in; one still held stays dark until it is released.
+
+      // A star that has arrived without a welcome fades in; one still held stays dark.
       let changed = false;
       for (const [id, sprites] of placed) {
         if (id === held || sprites.reveal >= 1) continue;
         sprites.reveal = Math.min(1, sprites.reveal + dt * 0.8);
         changed = true;
       }
-      if (changed) applyReveal();
+
+      if (arrival) {
+        arrival.t += dt;
+        const t = arrival.t;
+
+        // One ring of light opening round the newcomer, the way a struck surface rings.
+        const p = easeOut(t / 2.8);
+        arrival.ring.scale.set((6 + 74 * p) / RING_RADIUS);
+        arrival.ring.alpha = t < 2.8 ? 0.6 * Math.min(1, t / 0.2) * Math.pow(1 - p, 1.4) : 0;
+
+        // Its name, beside it, upright while the sky turns underneath.
+        if (arrival.label) {
+          const at = screenPositionOf(arrival.id);
+          if (at) {
+            const flip = at.x > width - 170;
+            arrival.label.x = flip ? at.x - 18 - arrival.label.width : at.x + 18;
+            arrival.label.y = at.y - 22;
+          }
+          const fadeIn = Math.min(1, Math.max(0, (t - 0.3) / LABEL_IN));
+          const fadeOut = 1 - Math.min(1, Math.max(0, (t - LABEL_IN - LABEL_HOLD) / LABEL_OUT));
+          arrival.label.alpha = fadeIn * fadeOut;
+        }
+
+        changed = true;
+        if (t >= arrival.end) endArrival();
+      }
+
+      if (changed) applyLook();
     },
   };
 }

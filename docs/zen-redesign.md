@@ -206,9 +206,27 @@ and this is that sentence taken literally.
   The whole sky turns, once every couple of hours.
 - **The core is the light.** When the body in the middle is luminous, the rocks falling into
   it are lit from it rather than from the upper left.
-- **Moments are slow.** A promotion takes several seconds to happen. Letting a star go is a
-  sequence — a shell of gas or a supernova, according to its mass — and then a point of light
-  rising from the centre to its place in the sky.
+- **Moments are slow.** A promotion is one held breath: the infall slows to a drift and the
+  body warms; then the new body appears out of the old, its name and a bell arrive with it,
+  and a single faint wave — the new reach of your gravity — crosses the field. Letting a star
+  go is a sequence — a shell of gas or a supernova, according to its mass — and then a point
+  of light rising from the centre to its place in the sky.
+- **First Light is the one promotion that is not like the others.** The field and the sky go
+  dark, the brown dwarf's own dull glow goes out, and for a breath there is only a pinpoint
+  at the centre. Then it catches: a white-hot flash, the newborn star overbright and settling
+  to its colour, and a front of light crossing the field. Every rock it passes turns its lit
+  side to the core, because from that moment the core is what lights it.
+- **Three more promotions carry a signature, because there the physics is the event.**
+  *Rounded Off*: the asteroid's seams start to glow in the stillness, and at the turn its own
+  gravity pulls it round, molten; the protoplanet comes in over it still glowing along the
+  same seams, and cools. *The swallow*: a planet starts keeping its hydrogen, and a banded
+  envelope gathers round it, thickest at the limb, the oceans showing through until it closes.
+  *A change of class*: a star's new temperature comes up from the middle of its disc and
+  spreads to the limb. And the step past eight solar masses, after which a star can only end
+  in a supernova, rings a heavier bell.
+- **A new star arrives in your sky.** When the light reaches its place it flares, a ring opens
+  round it, its name and class fade in beside it, and a ripple brightens the rest of your
+  stars outwards from it, nearest first.
 - **Sound, if you want it.** A generated drone that follows the stage, a few sparse notes, a
   bell when something changes. Off until asked for.
 
@@ -226,6 +244,20 @@ All of the above is built. Where the build differs from the plan, the build won:
   round with them; around a star each turns its lit side to the core instead.
 - **The automation's horizon is relative.** A flat hour throttled the vast, slow clouds,
   where nearly every sound purchase takes longer than that to repay.
+- **A hit no longer bumps the core.** Every absorption used to nudge the body larger and
+  brighter, and at dozens a second the calmest thing on screen never stopped jumping. The
+  infall now warms it once, averaged over seconds, and its size never moves.
+- **The game keeps the clock for a moment, not the renderer.** The caption, the drone and the
+  field all hold the old stage until the game's own clock says turn; if the field has fallen
+  behind — a software renderer, a tab that was hidden — it jumps to the turn, so the body,
+  the name and the bell always arrive together. Promotions within 45 seconds of the last get
+  a short version of the same breath, so a late career's quick climb is not a light show.
+- **Rocks are lit by stars, not by a brown dwarf.** A brown dwarf glows, but far too dimly to
+  light anything; the first body that lights the field is the one First Light makes.
+- **A body keeps its own colour as it dissolves.** Both sides of a promotion used to take the
+  new stage's colour as it eased in, so a planet turned orange under its own envelope. And
+  where two solid bodies hand over, the old one stays whole underneath the new rather than
+  both fading to half, which let the sky show through the middle of the screen.
 
 ## 5. Deliberately not done
 

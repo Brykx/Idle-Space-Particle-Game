@@ -291,6 +291,24 @@ export class ParticlePool {
     }
   }
 
+  /**
+   * A wave of gravity passing through: everything within `band` of the given radius is pulled
+   * a little further in, most at the crest. Plane coordinates, like everything in the pool.
+   */
+  tug(cx: number, cy: number, radius: number, band: number, strength: number): void {
+    for (let i = 0; i < this.capacity; i++) {
+      if (this.active[i] === 0) continue;
+      const dx = (this.x[i] as number) - cx;
+      const dy = (this.y[i] as number) - cy;
+      const d = Math.sqrt(dx * dx + dy * dy);
+      const off = Math.abs(d - radius);
+      if (off >= band || d < 1e-3) continue;
+      const f = (1 - off / band) * strength;
+      this.vx[i] = (this.vx[i] as number) - (dx / d) * f;
+      this.vy[i] = (this.vy[i] as number) - (dy / d) * f;
+    }
+  }
+
   kick(geo: FieldGeometry, strength: number): void {
     for (let i = 0; i < this.capacity; i++) {
       if (this.active[i] === 0) continue;
