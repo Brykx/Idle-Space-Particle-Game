@@ -517,6 +517,8 @@ test.describe('the game runs', () => {
     await expect(page.locator('.readouts .value').nth(0)).toHaveText('91');
     await expect(page.locator('.readouts .value').nth(1)).toHaveText('1');
     await expect(page.getByTestId('catalogue')).toContainText('Morning');
+    // And what it was on the way: its world, and its giant.
+    await expect(page.getByTestId('catalogue')).toContainText(/(An ocean|A desert) world, then a/);
 
     // Spend some of it, and begin the next star.
     const enrichment = page.getByTestId('tree-card').filter({ hasText: 'Enrichment' });
@@ -644,6 +646,52 @@ test.describe('the game runs', () => {
     expect(hot, 'the rock glows as it rounds').toBeGreaterThan(cold + 15);
 
     expect(errors, 'nothing thrown through the moment').toEqual([]);
+  });
+
+  test('offers the planet\'s fork already answered, and draws the answer you give it', async ({ page }) => {
+    // A planet, its fork unanswered: the caption says what the cloud leaned to and lets you
+    // change it. A desert is drier and redder than an ocean, so the change can be measured
+    // in the middle of the screen; no particles, and a blue cloud, so only the planet counts.
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    await seedSave(page, {
+      version: 5,
+      mass: '1e9',
+      totalMassEver: '1e9',
+      rebasedStage: 6,
+      stageSeen: 6,
+      cloud: { seed: 9, name: 'Slow Water', ceiling: 'yellowDwarf', pace: 1, trait: 'quiet', hue: 220 },
+      settings: { particleBudget: 0, reducedMotion: false },
+    });
+    await recordLight(page);
+    await page.reload();
+    await expect(page.locator('.stage-name')).toHaveText('Planet');
+
+    const fork = page.getByTestId('fork');
+    await expect(fork).toHaveAttribute('data-fork', 'world');
+    // Already answered: exactly one of the two is the planet's.
+    await expect(fork.locator('[aria-pressed="true"]')).toHaveCount(1);
+
+    const warmthAfter = async (option: 'ocean' | 'desert'): Promise<number> => {
+      await fork.locator(`[data-option="${option}"]`).click();
+      await expect(fork.locator(`[data-option="${option}"]`)).toHaveAttribute('aria-pressed', 'true');
+      // The surface eases to its answer over a few seconds.
+      await page.waitForTimeout(6000);
+      const light = await readLight(page);
+      return meanOf(light.slice(-8), (s) => s.warm);
+    };
+    const ocean = await warmthAfter('ocean');
+    const desert = await warmthAfter('desert');
+    // Measured at about 28 apart.
+    expect(desert, 'a desert is redder than an ocean').toBeGreaterThan(ocean + 15);
+
+    // Kept: a new page, not a reload, so the seed does not write the old save back.
+    const returning = await page.context().newPage();
+    await returning.goto('/');
+    await expect(returning.getByTestId('fork').locator('[data-option="desert"]')).toHaveAttribute('aria-pressed', 'true');
+    await returning.close();
+
+    expect(errors, 'nothing thrown').toEqual([]);
   });
 
   test('is an empty field between stars', async ({ page }) => {

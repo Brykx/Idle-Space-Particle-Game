@@ -186,6 +186,19 @@ steepened until the measurements below came out.
 | Yield as a power of mass | See 3.3 |
 | Tab pips, the banner box, the 12 Hz mass readout | Each one is the interface asking to be looked at |
 
+### 3.6 What a run makes on the way
+
+A run is one star, and it gathers a small system on the way. A protoplanet keeps the first
+rock it catches as a moon, a planet two, and two **forks** decide the rest: at the Planet, an
+ocean world or a desert; at the Gas Giant, a ring system or a family of five moons. The rings
+are blown away at First Light, and the moons stay to be the new star's planets.
+
+A fork is an offer, not a question. Each is already answered by the cloud's own leaning —
+half of all clouds go each way — and the caption only says which, and lets you change it for
+as long as the body is at that stage. Nothing waits on it and none of it touches the economy:
+there is no better answer, so nothing to optimise. It is what one star was that the next was
+not, and the sky keeps it: each of your stars is listed with its world and its giant.
+
 ## 4. The picture, concretely
 
 `visual-design.md` settled the direction — *real in the window, minimal in the margins* —
@@ -224,6 +237,12 @@ and this is that sentence taken literally.
   *A change of class*: a star's new temperature comes up from the middle of its disc and
   spreads to the limb. And the step past eight solar masses, after which a star can only end
   in a supernova, rings a heavier bell.
+- **The view steps back as you grow.** A supergiant drawn at nearly the size of a red dwarf
+  was only a bigger, bluer ball, so the view pulls back instead: the body keeps its size, and
+  everything round it is seen from further away — smaller and slower infall over a wider
+  field, planets that are specks beside it, the cloud it came from shrunk to a shape behind
+  it. It follows mass rather than stages, so it never jumps, and it does almost all of its
+  work across the stars.
 - **A new star arrives in your sky.** When the light reaches its place it flares, a ring opens
   round it, its name and class fade in beside it, and a ripple brightens the rest of your
   stars outwards from it, nearest first.
@@ -261,8 +280,6 @@ All of the above is built. Where the build differs from the plan, the build won:
 
 ## 5. Deliberately not done
 
-- **Forks at promotions** — rings or moons, ocean or desert. Good, and the natural next
-  layer of per-run identity; each needs its own visuals to be worth choosing.
 - **Constellations** — lines between your stars. Wants a sky with enough stars in it first.
 - **Second-tier upgrades.** Still designed, still unbuilt; they add to the exponent sum and
   the automation changes what a "new card" is for.

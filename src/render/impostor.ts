@@ -44,6 +44,12 @@ export interface BodyState {
   /** Star: how far a new class's temperature has spread, 0..1, and the colour it is replacing. */
   sweep?: number;
   from?: number;
+  /** World: the planet's fork, its sea level and how arid it is. */
+  sea?: number;
+  arid?: number;
+  /** Gas: the shadow its rings cast on it, 0..1, and how squashed their plane is on screen. */
+  ringShade?: number;
+  ringSquash?: number;
 }
 
 export interface Bodies {
@@ -67,12 +73,33 @@ interface Entry {
   geometry: MeshGeometry;
 }
 
-function build(kind: BodyKind): Entry {
-  const spec = BODY_SHADERS[kind];
+/** Write a packed RGB colour into a vec3 uniform. */
+export function setRgb(target: Float32Array, colour: number): void {
+  target[0] = ((colour >> 16) & 0xff) / 255;
+  target[1] = ((colour >> 8) & 0xff) / 255;
+  target[2] = (colour & 0xff) / 255;
+}
 
-  // Local space runs to +/- extent so the body's own radius is 1, whatever room the kind
-  // needs around it for an atmosphere, a corona or a disc.
-  const e = spec.extent;
+export interface QuadMesh {
+  mesh: Mesh<MeshGeometry, Shader>;
+  /** Write each frame's values here: see the note in `quadMesh`. */
+  uniforms: Record<string, unknown>;
+  shader: Shader;
+  geometry: MeshGeometry;
+}
+
+/**
+ * One quad running to +/- `extent` in local space, so whatever it draws has a radius of 1, with
+ * a fragment program from `shading.ts` and the uniforms every one of them reads, plus `extra`.
+ */
+export function quadMesh(
+  fragment: string,
+  name: string,
+  extent: number,
+  seed: number,
+  extra: Record<string, { value: unknown; type: string }> = {},
+): QuadMesh {
+  const e = extent;
   const geometry = new MeshGeometry({
     positions: new Float32Array([-e, -e, e, -e, e, e, -e, e]),
     uvs: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]),
@@ -89,33 +116,44 @@ function build(kind: BodyKind): Entry {
     uEdge: { value: 0.02, type: 'f32' },
     uExtent: { value: e, type: 'f32' },
     uTint: { value: new Float32Array([0.8, 0.7, 0.55]), type: 'vec3<f32>' },
-    uSeed: { value: spec.seed, type: 'f32' },
+    uSeed: { value: seed, type: 'f32' },
     uRound: { value: 0, type: 'f32' },
     uHeat: { value: 0, type: 'f32' },
     uEnvelope: { value: 1, type: 'f32' },
     uInner: { value: 0, type: 'f32' },
     uSweep: { value: 1, type: 'f32' },
     uFrom: { value: new Float32Array([0.8, 0.7, 0.55]), type: 'vec3<f32>' },
-  });
+    uSea: { value: 0, type: 'f32' },
+    uArid: { value: 0, type: 'f32' },
+    uRingShade: { value: 0, type: 'f32' },
+    uRingSquash: { value: 1, type: 'f32' },
+    ...extra,
+  } as ConstructorParameters<typeof UniformGroup>[0]);
 
   const shader = new Shader({
-    glProgram: GlProgram.from({ vertex: VERTEX, fragment: spec.fragment, name: `body-${kind}` }),
+    glProgram: GlProgram.from({ vertex: VERTEX, fragment, name }),
     resources: { bodyUniforms: group },
   });
 
   const mesh = new Mesh<MeshGeometry, Shader>({ geometry, shader });
-  mesh.blendMode = spec.blend;
-  mesh.visible = false;
+  return { mesh, uniforms: group.uniforms as Record<string, unknown>, shader, geometry };
+}
 
-  const uniforms = group.uniforms as Record<string, unknown>;
+function build(kind: BodyKind): Entry {
+  const spec = BODY_SHADERS[kind];
+  // Local space runs to +/- extent so the body's own radius is 1, whatever room the kind
+  // needs around it for an atmosphere, a corona or a disc.
+  const quad = quadMesh(spec.fragment, `body-${kind}`, spec.extent, spec.seed);
+  quad.mesh.blendMode = spec.blend;
+  quad.mesh.visible = false;
   return {
-    mesh,
-    uniforms,
-    tint: uniforms.uTint as Float32Array,
-    from: uniforms.uFrom as Float32Array,
-    extent: e,
-    shader,
-    geometry,
+    mesh: quad.mesh,
+    uniforms: quad.uniforms,
+    tint: quad.uniforms.uTint as Float32Array,
+    from: quad.uniforms.uFrom as Float32Array,
+    extent: spec.extent,
+    shader: quad.shader,
+    geometry: quad.geometry,
   };
 }
 
@@ -169,19 +207,18 @@ export function createBodies(renderer: Renderer): Bodies | null {
       // whatever size the core has reached.
       u.uEdge = Math.min(0.5, 1.5 / Math.max(2, state.radius));
 
-      entry.tint[0] = ((state.tint >> 16) & 0xff) / 255;
-      entry.tint[1] = ((state.tint >> 8) & 0xff) / 255;
-      entry.tint[2] = (state.tint & 0xff) / 255;
+      setRgb(entry.tint, state.tint);
 
       u.uRound = state.round ?? 0;
       u.uHeat = state.heat ?? 0;
       u.uEnvelope = state.envelope ?? 1;
       u.uInner = state.inner ?? 0;
       u.uSweep = state.sweep ?? 1;
-      const from = state.from ?? state.tint;
-      entry.from[0] = ((from >> 16) & 0xff) / 255;
-      entry.from[1] = ((from >> 8) & 0xff) / 255;
-      entry.from[2] = (from & 0xff) / 255;
+      setRgb(entry.from, state.from ?? state.tint);
+      u.uSea = state.sea ?? 0;
+      u.uArid = state.arid ?? 0;
+      u.uRingShade = state.ringShade ?? 0;
+      u.uRingSquash = state.ringSquash ?? 1;
     },
 
     end(): void {

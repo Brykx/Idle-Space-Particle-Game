@@ -146,6 +146,9 @@
               <span class="detail">
                 {star.className}{star.completed ? '' : ', stopped short'} · {star.made} · {star.took}
               </span>
+              {#if star.system}
+                <span class="detail system">{star.system}</span>
+              {/if}
             </div>
           </li>
         {/each}

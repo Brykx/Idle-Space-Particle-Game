@@ -134,8 +134,8 @@ Costs are rough: **S** is an afternoon, **M** is a day or two, **L** is a week o
 
 | # | Idea | Cost | Buys | Verdict |
 |---|---|---|---|---|
-| B1 | **Rings on the gas giant** | S | The single most recognisable planetary silhouette there is | **Do it.** One more ellipse in the existing shader, with the shadow the planet casts on it |
-| B2 | **Moons** — one or two small bodies on stable orbits, appearing from Protoplanet up | M | Scale. A planet with a moon is unmistakably a planet | **Do it.** Also the cheapest way to make the core feel *inhabited* |
+| B1 | ~~**Rings on the gas giant**~~ — **done**, as a fork | S | The single most recognisable planetary silhouette there is | Ringlets with a division, in the field's plane, drawn in two halves either side of the planet; the planet's shadow on them and theirs on it. First Light blows them away |
+| B2 | ~~**Moons**~~ — **done** | M | Scale. A planet with a moon is unmistakably a planet | One at the Protoplanet, two at the Planet, two or five from the giant on, on Kepler-ish orbits in the field's plane. Lit by the distant sun until First Light and by the star after, so they show phases and cross its face dark |
 | B3 | **Terminator city lights on the world** | S | A beloved image, and it would foreshadow the Bounce vision's life phase | Hold for Phase 7. Using it now spends the idea early |
 | B4 | **Axial tilt per stage** | S | Bodies stop all spinning about the same vertical | Do it. Nearly free — it is one more constant in `toBody` |
 | B5 | ~~**A real supernova sequence**~~ — **done** | M | The one moment in the game that should be worth recording | Built as the release sequence, decided by the star's mass: a red dwarf rises; a shell of teal and rose gas round a white dwarf; or a flash and a fast shell and a neutron star. Then the star's light rises to its place in your sky |
@@ -156,7 +156,7 @@ Costs are rough: **S** is an afternoon, **M** is a day or two, **L** is a week o
 
 | # | Idea | Cost | Buys | Verdict |
 |---|---|---|---|---|
-| C1 | **Slow zoom out as the core climbs** | M | The core stays a constant fraction of the frame while the *field* grows around it, which is how scale is actually communicated | **Strong candidate.** The single best answer to "the late game does not feel bigger" |
+| C1 | ~~**Slow zoom out as the core climbs**~~ — **done** | M | The core stays a constant fraction of the frame while the *field* grows around it, which is how scale is actually communicated | Built as a view that follows mass: it barely moves through the rocky stages and steps back across the stars, to about half as close at the top. The body keeps its size; what falls in gets smaller and slower and fills a wider field, the planets become specks beside it, and the run's cloud shrinks to a shape behind it |
 | C2 | **A scale reference** — a faint ring at a known distance, labelled | S | Turns an abstract field into a measured one | Do it in the Progress tab, not in the field. The field should not carry labels |
 | C3 | **Screen shake on promotion** | S | — | **No.** There is no camera. It is the most common "juice" reflex and it is wrong here |
 | C4 | **Free pan and zoom** | M | Player agency | No. It would need LOD, culling and a minimap, and this is a game you leave running |

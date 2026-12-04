@@ -60,8 +60,15 @@ uniform float uInner;
 /** A star changing class: 1 when the new temperature has reached everywhere, and the colour it is replacing. */
 uniform float uSweep;
 uniform vec3 uFrom;
+/** A planet's fork: how far its sea has risen or fallen, and how arid its land is. */
+uniform float uSea;
+uniform float uArid;
+/** A gas giant's rings, for the shadow they cast on it: how strong, and how squashed the plane. */
+uniform float uRingShade;
+uniform float uRingSquash;
 
 const vec3 LIGHT = normalize(${LIGHT});
+
 
 /** Value noise. Hash from iq: cheap, seamless in 3D, and good enough under an fbm. */
 float hash(vec3 p) {
@@ -165,6 +172,21 @@ mat3 toBodyAt(float rate, float tilt, float seed) {
 
 mat3 toBody(float rate, float tilt) {
   return toBodyAt(rate, tilt, uSeed);
+}
+
+/**
+ * How much of a ring system there is at a radius from the planet's centre, in its radii. The
+ * rings draw it and the planet's shadow reads it, so the two cannot disagree: a few broad
+ * rings of fine ringlets, a faint inner one, and a dark division between the two brightest.
+ */
+float ringDensity(float r) {
+  if (r < 1.16 || r > 2.34) return 0.0;
+  float d = smoothstep(1.16, 1.30, r) * (1.0 - smoothstep(2.18, 2.34, r));
+  d *= mix(0.35, 1.0, smoothstep(1.30, 1.48, r));
+  d *= 0.62 + 0.38 * noise(vec3(r * 41.0, 0.5, 1.7));
+  d *= 0.78 + 0.22 * noise(vec3(r * 9.0, 3.1, 0.2));
+  d *= 1.0 - 0.88 * exp(-pow((r - 1.88) / 0.04, 2.0));
+  return d;
 }
 `;
 
@@ -274,22 +296,25 @@ vec4 shade(vec2 p, float d) {
   vec3 b = M * n;
   float lat = abs(b.y);
 
+  // The fork: an ocean world raises the sea until only the high ground is left, and a desert
+  // drains it to a few basins, dries the land to sand and stone, and thins the ice and cloud.
   float land = fbm4(b * 2.1 + vec3(uSeed));
-  float shelf = smoothstep(0.46, 0.51, land);
-  float high = smoothstep(0.58, 0.74, land);
+  float shelf = smoothstep(0.46 + uSea, 0.51 + uSea, land);
+  float high = smoothstep(0.58 + uSea * 0.5, 0.74 + uSea * 0.5, land);
 
   vec3 deepSea = uTint * 0.30 + vec3(0.01, 0.05, 0.13);
   vec3 shallow = uTint * 0.52 + vec3(0.02, 0.12, 0.18);
-  vec3 soil = uTint * 0.70 + vec3(0.09, 0.09, 0.02);
-  vec3 stone = uTint * 0.60 + vec3(0.06, 0.05, 0.04);
-  vec3 ground = mix(mix(deepSea, shallow, smoothstep(0.40, 0.48, land)), mix(soil, stone, high), shelf);
+  vec3 soil = mix(uTint * 0.70 + vec3(0.09, 0.09, 0.02), vec3(0.74, 0.57, 0.36), uArid);
+  vec3 stone = mix(uTint * 0.60 + vec3(0.06, 0.05, 0.04), vec3(0.56, 0.40, 0.28), uArid);
+  soil = mix(soil, stone, uArid * smoothstep(0.35, 0.75, fbm3(b * 6.0 + vec3(uSeed))) * 0.6);
+  vec3 ground = mix(mix(deepSea, shallow, smoothstep(0.40 + uSea, 0.48 + uSea, land)), mix(soil, stone, high), shelf);
 
   // Ice where it is cold: at the poles, and anywhere high enough to be cold on its own.
-  ground = mix(ground, vec3(0.90, 0.94, 1.0), clamp(smoothstep(0.62, 0.88, lat) + high * 0.30, 0.0, 1.0) * 0.8);
+  ground = mix(ground, vec3(0.90, 0.94, 1.0), clamp(smoothstep(0.62, 0.88, lat) + high * 0.30, 0.0, 1.0) * 0.8 * (1.0 - 0.75 * uArid));
 
   // Cloud turns slower than the ground under it. That difference is most of what stops a
   // planet reading as painted.
-  float cloud = smoothstep(0.50, 0.70, fbm4(toBody(0.017, 0.38) * n * 2.7 + vec3(uSeed * 2.0)));
+  float cloud = smoothstep(0.50, 0.70, fbm4(toBody(0.017, 0.38) * n * 2.7 + vec3(uSeed * 2.0))) * (1.0 - 0.7 * uArid);
   ground = mix(ground, vec3(0.97), cloud * 0.82);
 
   // Water is a mirror at a glancing angle. Land is not, and cloud is in the way.
@@ -378,6 +403,25 @@ vec4 shade(vec2 p, float d) {
   albedo = mix(albedo, uTint * 1.45 + vec3(0.11, 0.04, 0.0), smoothstep(0.60, 0.14, sd) * 0.75);
 
   vec3 col = albedo * (diff * limb + 0.045);
+
+  // The rings' shadow: follow the light from this point of the cloud tops to the ring plane,
+  // and see how much ring is in the way. On Saturn it is the dark band you see before you have
+  // noticed the rings at all.
+  if (uRingShade > 0.0) {
+    float rs = uRingSquash;
+    float rc = sqrt(max(0.0, 1.0 - rs * rs));
+    vec3 S = vec3(p, sqrt(max(0.0, 1.0 - min(d * d, 1.0))));
+    vec3 N = vec3(0.0, -rc, rs);
+    float towards = dot(LIGHT, N);
+    if (abs(towards) > 1e-3) {
+      float t = -dot(S, N) / towards;
+      if (t > 0.0) {
+        vec3 H = S + t * LIGHT;
+        col *= 1.0 - 0.72 * ringDensity(length(vec2(H.x, dot(H, vec3(0.0, rs, rc))))) * uRingShade;
+      }
+    }
+  }
+
   col += haze * pow(1.0 - mu, 3.2) * (0.28 + 1.25 * clamp(dot(n, LIGHT) + 0.35, 0.0, 1.0));
   col += uFlash * 0.35 * (albedo + vec3(0.2));
   return vec4(mix(glow, col, cov), max(cov * env, (1.0 - cov) * air * 0.45));
@@ -626,6 +670,69 @@ vec4 shade(vec2 p, float d) {
   return vec4(mix(col, vec3(0.0), shadow), max(alpha, shadow));
 }
 `;
+
+/**
+ * A moon: a small cratered ball, lit from wherever the light is. Round a planet that is the
+ * distant sun, up and to the left like everything else; round a star it is the star, so a moon
+ * crossing in front of it is dark and one behind it is full.
+ */
+const MOON = `
+uniform vec3 uLightDir;
+
+vec4 shade(vec2 p, float d) {
+  float cov = disc(d, 1.0);
+  if (cov <= 0.0) return vec4(0.0);
+  vec3 n = sphereNormal(p, min(d, 1.0));
+  vec3 b = toBody(0.02, 0.3) * n;
+  float craters = fbm3(b * 3.2 + vec3(uSeed));
+  float pits = smoothstep(0.62, 0.80, crease(b * 7.0 + vec3(uSeed * 3.0)));
+  vec3 albedo = uTint * (0.62 + 0.55 * craters) * (1.0 - 0.22 * pits);
+  float diff = pow(clamp(dot(n, normalize(uLightDir)), 0.0, 1.0), 0.75);
+  // The night side is not black: light scattered back off the body it circles keeps it a dim
+  // grey, close to the sky behind it, rather than a hole cut out of it.
+  vec3 col = albedo * (diff + 0.07);
+  return vec4(col, cov);
+}
+`;
+
+/**
+ * Rings, drawn on a quad squashed into the ring plane's ellipse. The fragment's coordinates
+ * are the plane's own, so the radius is plain, and the half behind the planet and the half in
+ * front of it are two draws of the same program: one before the planet, one after.
+ */
+const RING = `
+uniform float uHalf;
+uniform float uSquash;
+uniform float uDisperse;
+uniform float uLevel;
+
+vec4 shade(vec2 p, float d) {
+  if (p.y * uHalf <= 0.0) return vec4(0.0);
+  // First Light blows them outward and thins them to nothing.
+  float r = d / (1.0 + uDisperse * 0.9);
+  float density = ringDensity(r);
+  if (density <= 0.001) return vec4(0.0);
+  // And tears them into clumps as it goes, so they leave as dust rather than as a sheet.
+  density *= mix(1.0, smoothstep(0.42, 0.78, fbm2(vec3(p * 1.8, uSeed + 4.0))), smoothstep(0.0, 0.35, uDisperse));
+
+  // Where the planet stands between this part of the ring and the light.
+  float s = uSquash;
+  float c = sqrt(max(0.0, 1.0 - s * s));
+  vec3 P = vec3(p.x, p.y * s, p.y * c) / (1.0 + uDisperse * 0.9);
+  // A point of ring outside the planet is in its shadow when the line from it towards the
+  // light is heading into the planet and meets it; the margin softens the shadow's edge.
+  float b = dot(P, LIGHT);
+  float h = b * b - (dot(P, P) - 1.0);
+  float shadow = b < 0.0 ? smoothstep(0.0, 0.03, h) : 0.0;
+
+  vec3 colour = mix(uTint, vec3(0.92, 0.88, 0.80), 0.55) * (0.80 + 0.35 * noise(vec3(r * 23.0, 7.0, 0.3)));
+  colour *= 1.0 - 0.82 * shadow;
+  return vec4(colour, density * 0.78 * uLevel * (1.0 - uDisperse));
+}
+`;
+
+export const MOON_FRAGMENT = PREAMBLE + MOON + MAIN;
+export const RING_FRAGMENT = PREAMBLE + RING + MAIN;
 
 export interface BodyShader {
   /** The whole fragment program for this kind. */
