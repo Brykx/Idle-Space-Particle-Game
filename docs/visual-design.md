@@ -124,7 +124,7 @@ Costs are rough: **S** is an afternoon, **M** is a day or two, **L** is a week o
 | F1 | ~~**Depth sorting across the disc**~~ — **done** | S | The disc reads as a ring rather than a halo, and a body crossing a star is a dark transit | Built. Not two full layers: a particle in front of empty space looks identical either way, so only the ones overlapping the core are promoted, into a fixed pool of 96. Costs nothing measurable |
 | F2 | **A visible orbital plane** — a very faint elliptical haze in the disc plane | S | Makes the inclination explicit rather than implied | Do it, at low alpha. Risk: looks like a UI ring if too crisp |
 | F3 | **Impact flashes** — a brief bloom where a particle is absorbed | S | The moment of capture currently has no punctuation | Do it, tiny and warm. It is the one effect that carries information: *that* is where your mass came from |
-| F4 | **Tails on infalling ice** — comet-like, pointing away from the star | M | Beautiful, and real: sublimation drives a tail anti-sunward | Later. Only makes sense once bodies have composition |
+| F4 | **Tails on infalling ice** — comet-like, pointing away from the star | M | Beautiful, and real: sublimation drives a tail anti-sunward | **Done once, as a rare sight** (M4): a comet with a blue ion tail straight away from the light and a warm dust tail fanned back along its path. On every infalling rock it would still need composition |
 | F5 | **Collision fragmentation** — two particles meet and become several smaller ones | L | Very pretty, genuinely how accretion discs work | **No.** Needs broad-phase collision in the pool, which is the one part that is currently O(n) and allocation-free |
 | F6 | **Gravitational focusing** — a visible over-density downstream of the core | M | The real effect that makes capture cross-section exceed geometric radius | Interesting, subtle. Low priority |
 | F7 | **Per-particle composition tint** — ice pale blue, silicate grey, iron warm | S | Ties the field to the element chain, which currently only shows as a number | **Partly done** with the zen redesign: a cloud's character tints what falls — icy pale and fine, ferrous dark and heavy. The element chain still does not show |
@@ -187,6 +187,7 @@ Costs are rough: **S** is an afternoon, **M** is a day or two, **L** is a week o
 | M1 | ~~**Promotion sequence**~~ — **done** | M | Promotions are the spine of the run | Gather, stillness, turn: the field slows to a drift and its streaks shorten to points, the body warms, and at the turn the new body, its name and a bell arrive together while one faint wave crosses the field. First Light has its own: darkness, a pinpoint, the catch, and a front of light that turns every rock to the new star. Three more carry a signature: the asteroid pulling itself round, molten, and cooling into the protoplanet; the planet swallowed by a gathering envelope; a star's new temperature spreading from the middle of its disc. A star reaching your sky flares, rings, shows its name, and ripples through the rest |
 | M2 | ~~**Pulse feedback**~~ — superseded | S | | The pulse no longer pays, so it became a stir: a ripple where you touched and a swirl in what is near it |
 | M3 | **Idle breathing on everything** | S | Already there on the core | Leave it |
+| M4 | ~~**Rare sights**~~ — **done** | M | Something for whoever is watching, which the game had nothing of | A meteor stream from one radiant, a comet on a parabola timed by Barker's equation, a prominence lifting off a star's limb, and a faint background star flaring as a nova. In the field's own space and on its clock, so a body passes in front of them and a moment's stillness holds them. Only while watched, about once in ten minutes of it; the Journal lists what you have seen. A moon's shadow on its planet was the first idea and cannot happen: the moons orbit in the field's plane and the light comes from well out of it |
 
 ### 3.8 Sound
 
@@ -194,7 +195,7 @@ Costs are rough: **S** is an afternoon, **M** is a day or two, **L** is a week o
 |---|---|---|---|---|
 | A1 | ~~**Ambient drone that changes by stage**~~ — **done** | M | The single cheapest way to make a quiet game feel deep | Generated, off until asked for: the root walks down a pentatonic as the body grows, with sparse notes over it |
 | A2 | **A note on absorption** | S | — | No. At hundreds of absorptions a second it is a machine gun |
-| A3 | ~~**One sound for the supernova**~~ — **done**, as a bell | S | Punctuation | A bell, inharmonic like a struck bar, marks a promotion and a star let go. The drone draws in through a promotion's stillness; First Light is a rolled chord in the new key instead of a bell, the step past eight solar masses a heavier bell an octave down, and a star reaching your sky two soft high notes |
+| A3 | ~~**One sound for the supernova**~~ — **done**, as a bell | S | Punctuation | A bell, inharmonic like a struck bar, marks a promotion and a star let go. The drone draws in through a promotion's stillness; First Light is a rolled chord in the new key instead of a bell, the step past eight solar masses a heavier bell an octave down, and a star reaching your sky two soft high notes. A rare sight is three quieter ones, rising |
 
 ---
 
@@ -204,8 +205,8 @@ Costs are rough: **S** is an afternoon, **M** is a day or two, **L** is a week o
 2. ~~**U1, mobile layout.**~~ Done, with the zen redesign: one caption and a sheet you summon.
 3. ~~**B5, the supernova sequence.**~~ Done, as the release — and decided by the star's mass.
 4. ~~**L1, the core as light source.**~~ Done for the rocks, which turn their lit side to it.
-5. **C1, slow zoom.** Now the best remaining answer to late-game scale.
-6. **M1, a choreographed promotion**, then **B1/B2 rings and moons**, then **S1 parallax**.
+5. ~~**C1, slow zoom.**~~ Done — the view steps back across the stars.
+6. ~~**M1, a choreographed promotion**, then **B1/B2 rings and moons**~~ — done; then **S1 parallax**.
 
 Everything in §3 marked *No* should stay that way unless the reason it was rejected changes.
 The zen redesign added one more principle to §2, and it has held so far: **a moment is slow.**

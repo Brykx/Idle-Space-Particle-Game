@@ -14,6 +14,7 @@ src/
     clouds.ts          # what a run condenses from: ceiling, pace, trait; the seeded offers
     sky.ts             # letting a star go, the catalogue, the bounded tree
     system.ts          # the forks, and the moons and rings round the body
+    sights.ts          # rare sights: which can happen now, how often, and the lifetime record
     forecast.ts        # "within the hour": runs a copy of the star to find out
     offline.ts         # catch-up integration + away summary
     save.ts            # serialize, deserialize, MIGRATIONS[]
@@ -24,19 +25,23 @@ src/
                        # and the signatures: rounding, the swallow, a change of class
     orbits.ts          # the system round the body: moons and rings
     camera.ts          # how far back the view stands as the body grows
+    sights.ts          # a comet, a meteor stream and a flare, in the field's own space
+                       # (the nova is the sky's: a faint star of the background flaring)
     release.ts         # a shell of gas or a supernova, and the light rising to its place
-    nebula.ts          # the cloud's nebula and the shell, generated on a canvas
+    nebula.ts          # the cloud's nebula, the shell, and the sights' tails, streaks and
+                       # prominence, generated on a canvas
     shading.ts         # the GLSL: a shared impostor preamble + one surface per BodyKind
     impostor.ts        # Pixi plumbing for the shader bodies
     textures.ts        # procedural canvas bodies — the fallback when WebGL is unavailable
     pool.ts            # pre-allocated particle pool, zero per-frame allocation
   audio/
-    ambience.ts        # the generated drone, notes and bell; renders offline for tests
+    ambience.ts        # the generated drone, notes, bells and glint; renders offline for tests
   ui/                  # Svelte: the caption, the whisper, the sheet and its pages
   game.svelte.ts       # the loop: accumulator, visibility, autosave — wires all three
   main.ts
 tests/
   economy  automation  sky  promotion  stages  energy  save  balance  numbers  field
+  system  sights  camera  moment
   e2e/smoke.spec.ts    # the browser, including a phone viewport and the audio
 tools/
   balance.ts           # headless pacing and career sim -> time to stage, day to class

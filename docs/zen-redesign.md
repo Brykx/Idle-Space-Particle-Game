@@ -61,6 +61,9 @@ never be scolded. Concretely:
   says what happened rather than what was forfeited, and the cap achievement is gone.
 - **The interface recedes.** One quiet caption; the rest behind a sheet you summon. It dims
   when you stop moving. Announcements are a line of text that fades, not a box that arrives.
+- **Presence is rewarded with something to see, never with something to have.** Now and then
+  something passes through on its own (3.7). It happens only while someone is looking, and
+  it pays nothing, so there is no reason to stay for it except that it is nice to see.
 
 ### Tend, do not click
 
@@ -199,6 +202,39 @@ as long as the body is at that stage. Nothing waits on it and none of it touches
 there is no better answer, so nothing to optimise. It is what one star was that the next was
 not, and the sky keeps it: each of your stars is listed with its world and its giant.
 
+### 3.7 Now and then
+
+"Being present should be pleasant and never required" has two halves, and everything above
+is the second. This is the first: things that pass through by themselves, for whoever happens
+to be looking.
+
+- **A meteor stream**: forty or fifty streaks over a few seconds, all from one radiant off the
+  edge of the screen, some passing behind the body.
+- **A comet**: a parabola round the body, timed by Barker's equation, so it drifts in from the
+  edge, whips round and drifts out again over most of a minute. Its blue ion tail points
+  straight away from the light and its warm dust tail fans back along its path, and the light
+  is whatever lights the rocks: the distant sun round a dark body, the core round a star.
+- **A flare**: a loop of the star's own gas rising off its limb, lifting away and fading.
+  Only a star has one.
+- **A nova**: one of the faint stars of the background brightening to the brightest point in
+  the sky, holding, and fading over a minute or so as it reddens. The one that can happen
+  between stars, and the only one under reduced motion, since it does not move.
+
+The rules are what keep them pleasant rather than demanding. They come only while the page
+is in front of someone, with a field to show them, and never over a moment. Each kind that
+can happen has a memoryless chance per second of watching — together about one sight in ten
+minutes — the first no sooner than a minute after the page opens, and none within three
+minutes of the last. Time away is not watching, so nothing is ever owed and nothing is made
+up for. There is nothing to click and nothing to gain: they do not touch the economy.
+
+When one is far enough on screen to have been seen — the field decides that, not a clock — a
+line names it, a soft glint sounds, and the Journal writes it down: each sight, how many times,
+and when you first saw one. That record is a lifetime's and survives every star.
+
+The first idea for this list was a moon's shadow crossing its planet. It cannot happen here:
+the moons orbit in the plane of the field and the light comes from well out of that plane, so
+no moon ever passes between the planet and its sun. The flare and the nova took its place.
+
 ## 4. The picture, concretely
 
 `visual-design.md` settled the direction — *real in the window, minimal in the margins* —
@@ -246,6 +282,10 @@ and this is that sentence taken literally.
 - **A new star arrives in your sky.** When the light reaches its place it flares, a ring opens
   round it, its name and class fade in beside it, and a ripple brightens the rest of your
   stars outwards from it, nearest first.
+- **Now and then, a sight** — a meteor stream, a comet, a flare, a nova (3.7) — in the
+  field's own space, on its own clock: a moment's stillness holds it still too, the body
+  passes in front of it, and the light that lights the rocks decides where a comet's tails
+  point.
 - **Sound, if you want it.** A generated drone that follows the stage, a few sparse notes, a
   bell when something changes. Off until asked for.
 

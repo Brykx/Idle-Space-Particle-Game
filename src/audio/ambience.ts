@@ -67,6 +67,8 @@ export interface Voice {
   chime(at?: number): void;
   /** A heavier bell, for the promotion past which a star can only end in a supernova. */
   toll(at?: number): void;
+  /** A rare sight: three soft high notes, close together, like something catching the light. */
+  glint(at?: number): void;
   stop(): void;
 }
 
@@ -215,6 +217,12 @@ export function buildVoice(ctx: BaseAudioContext, destination: AudioNode): Voice
       strike(root * 4, [1, 2.0, 3.0], 8, 0.05, at + 0.04);
     },
 
+    glint(at = ctx.currentTime): void {
+      // Rising, from the drone's own scale, two and three octaves up, and quieter than the
+      // chime: a sight is something you happened to see, not something that happened to you.
+      [7, 12, 19].forEach((degree, i) => strike(root * 4 * semitone(degree), [1, 3.01], 3 - i * 0.4, 0.03 - i * 0.004, at + i * 0.11));
+    },
+
     stop(): void {
       for (const p of partials) p.osc.stop();
       lfo.stop();
@@ -239,6 +247,8 @@ export interface Ambience {
   chime(): void;
   /** Past eight solar masses. */
   toll(): void;
+  /** A rare sight, seen. */
+  glint(): void;
   /** Browsers only start audio from a gesture; call this from one. */
   unlock(): void;
   destroy(): void;
@@ -328,6 +338,10 @@ export function createAmbience(): Ambience {
       if (enabled && ctx?.state === 'running') voice?.toll();
     },
 
+    glint(): void {
+      if (enabled && ctx?.state === 'running') voice?.glint();
+    },
+
     unlock(): void {
       if (!enabled) return;
       ensure();
@@ -362,6 +376,7 @@ export async function renderSample(seconds = 4): Promise<{ peak: number; rms: nu
   voice.chord(2.8);
   voice.chime(3.4);
   voice.toll(4.2);
+  voice.glint(4.6);
   const buffer = await ctx.startRendering();
 
   let peak = 0;

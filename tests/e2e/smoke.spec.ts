@@ -786,6 +786,75 @@ test.describe('the game runs', () => {
   }
 });
 
+test.describe('now and then', () => {
+  // A sight comes by itself, at odds of minutes, and never in the first half minute. `?sight=`
+  // asks for one a second after the page opens instead, so a test can watch it.
+
+  test('something passes through for whoever is watching, and the Journal remembers it', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    // A planet, for a meteor stream to cross in front of.
+    await seedSave(page, { mass: '1e9', totalMassEver: '1e9' });
+    await page.goto('/?sight=meteors');
+
+    // It is named once it is on screen: the field says when, not the clock.
+    const whisper = page.locator('.whisper');
+    await expect(whisper.locator('.title')).toHaveText('A meteor stream', { timeout: 30_000 });
+    await expect(whisper.locator('.eyebrow')).toHaveText('Now and then');
+
+    await openSheet(page, 'Journal');
+    const seen = page.getByTestId('seen');
+    await expect(seen.locator('li')).toHaveCount(4);
+    await expect(seen.locator('li.seen')).toHaveCount(1);
+    await expect(seen.locator('li.seen .name')).toHaveText('A meteor stream');
+    await expect(seen.locator('li.seen .when')).toContainText('Once');
+
+    // A lifetime record, written down at once. A new page rather than a reload, which would
+    // run the seed's init script again over the top of it.
+    const returning = await page.context().newPage();
+    await returning.goto('/');
+    await openSheet(returning, 'Journal');
+    await expect(returning.getByTestId('seen').locator('li.seen .name')).toHaveText('A meteor stream');
+    await returning.close();
+
+    expect(errors, 'nothing thrown while it passed').toEqual([]);
+  });
+
+  test('throws a flare off a star', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    await seedSave(page, {
+      version: 5,
+      mass: '1e15',
+      totalMassEver: '1e15',
+      rebasedStage: 9,
+      stageSeen: 9,
+      cloud: { seed: 3, name: 'Ember Reach', ceiling: 'yellowDwarf', pace: 1, trait: 'quiet', hue: 18 },
+    });
+    await page.goto('/?sight=flare');
+    await expect(page.locator('.stage-name')).toHaveText('Red Dwarf');
+    await expect(page.locator('.whisper .title')).toHaveText('A flare', { timeout: 30_000 });
+    expect(errors, 'nothing thrown while it flared').toEqual([]);
+  });
+
+  test('with reduced motion, only the sky has anything to show', async ({ page }) => {
+    await seedSave(page, { mass: '1e9', totalMassEver: '1e9', settings: { reducedMotion: true } });
+    // A stream is motion, so it does not come, however it is asked for.
+    await page.goto('/?sight=meteors');
+    await page.waitForTimeout(5000);
+    await expect(page.locator('.whisper')).toHaveCount(0);
+    await openSheet(page, 'Journal');
+    await expect(page.getByTestId('seen')).toContainText('reduced motion');
+    await expect(page.getByTestId('seen').locator('li.seen')).toHaveCount(0);
+
+    // A nova is a star brightening where it stands.
+    const second = await page.context().newPage();
+    await second.goto('/?sight=nova');
+    await expect(second.locator('.whisper .title')).toHaveText('A nova', { timeout: 30_000 });
+    await second.close();
+  });
+});
+
 test.describe('the interface recedes', () => {
   test('dims when you stop moving, and comes back when you move', async ({ page }) => {
     await page.goto('/');

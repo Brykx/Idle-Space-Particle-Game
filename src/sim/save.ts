@@ -6,6 +6,7 @@ import { stageIndexFor } from './stages';
 import { ACHIEVEMENTS } from './achievements';
 import { TRAITS, capOf, firstCloud, isCloud, type Cloud, type Trait } from './clouds';
 import type { Forks } from './system';
+import { asSightLog } from './sights';
 
 /**
  * Serialisation, migration, and the export string.
@@ -185,6 +186,7 @@ export function serialize(s: GameState): SaveBlob {
     lastSeen: s.lastSeen,
     settings: { ...s.settings },
     stats: { ...s.stats },
+    sights: { ...s.sights },
   };
 }
 
@@ -355,6 +357,7 @@ export function deserialize(raw: unknown, now = Date.now()): GameState {
       longestAway: Math.max(0, asFiniteNumber(stats.longestAway, 0)),
       exports: Math.max(0, Math.floor(asFiniteNumber(stats.exports, 0))),
     },
+    sights: asSightLog(blob.sights),
   };
 }
 

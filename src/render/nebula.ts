@@ -198,3 +198,131 @@ export function makeGlare(): Texture {
   ctx.putImageData(image, 0, 0);
   return Texture.from(canvas);
 }
+
+/** A little noise below one step of eight-bit alpha, so soft gradients drawn large do not band. */
+function ditherer(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state / 4294967296 - 0.5;
+  };
+}
+
+/**
+ * A tail: brightest at its head, on the left, and fading and widening towards the right. A
+ * comet's tails and a meteor's streak are this one texture, stretched and turned.
+ */
+export function makeTail(): Texture {
+  const width = 256;
+  const height = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return Texture.WHITE;
+
+  const image = ctx.createImageData(width, height);
+  const noise = ditherer(0x7a11);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const u = x / (width - 1);
+      const v = (y + 0.5) / height * 2 - 1;
+      const spread = 0.16 + 0.84 * u;
+      const a = Math.exp(-Math.pow(v / spread, 2) * 2.6) * Math.pow(1 - u, 1.4) * Math.min(1, u * 40 + 0.35);
+      const at = (y * width + x) * 4;
+      image.data[at] = 255;
+      image.data[at + 1] = 255;
+      image.data[at + 2] = 255;
+      image.data[at + 3] = a <= 0 ? 0 : Math.max(0, Math.min(255, Math.round(a * 255 + noise())));
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  return Texture.from(canvas);
+}
+
+/**
+ * A prominence: a loop of hot gas arching off a surface, rooted along the bottom edge. Never a
+ * drawn semicircle: its radius wanders along it, it is made of strands that run its length,
+ * one leg is brighter than the other, and both are brightest where they are rooted. About
+ * 180 of the 256 pixels wide.
+ */
+export function makeArc(): Texture {
+  const width = 256;
+  const height = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return Texture.WHITE;
+
+  const image = ctx.createImageData(width, height);
+  const n = noise2(4421);
+  const wobble = noise2(911);
+  const noise = ditherer(0x4a5c);
+  const cx = width / 2;
+  const base = height - 4;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const dx = x - cx;
+      const dy = base - y;
+      let a = 0;
+      if (dy > -6) {
+        const r = Math.hypot(dx, dy);
+        // 0 at the right foot, 1 at the left.
+        const along = Math.atan2(Math.max(0, dy), dx) / Math.PI;
+        const ridge = 84 + 28 * (fbm(wobble, along * 3 + 0.5, 0.3, 2) - 0.45);
+        // Strands: noise that changes fast across the loop and slowly along it.
+        const strands = fbm(n, (r - ridge) * 0.22 + 7, along * 4, 3);
+        const across = (r - ridge) / (9 + 6 * fbm(wobble, along * 5 + 9, 2.1, 2));
+        const body = Math.exp(-across * across) * (0.45 + 0.9 * strands);
+        // Wisps trailing inside it, fainter.
+        const wisps = 0.35 * Math.exp(-Math.pow((r - ridge + 16) / 14, 2)) * Math.max(0, strands * 1.8 - 0.55);
+        const glow = 0.22 * Math.exp(-Math.pow((r - ridge) / 22, 2));
+        const leg = 0.75 + 0.25 * Math.cos(along * Math.PI);
+        const roots = 1 + 0.6 * Math.exp(-Math.pow(dy / 12, 2));
+        // And nothing at all by the texture's edges, which would show as the sprite's outline.
+        const edge = 1 - Math.max(0, Math.min(1, (r - 112) / 14));
+        a = (body + wisps + glow) * leg * roots * Math.min(1, (dy + 6) / 10) * edge * edge * (3 - 2 * edge);
+      }
+      const at = (y * width + x) * 4;
+      image.data[at] = 255;
+      image.data[at + 1] = 255;
+      image.data[at + 2] = 255;
+      image.data[at + 3] = a <= 0 ? 0 : Math.max(0, Math.min(255, Math.round(Math.min(1, a) * 255 + noise())));
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  return Texture.from(canvas);
+}
+
+/**
+ * A meteor's streak: brightest at its head, on the left, and narrowing as it fades to the
+ * right, where a comet's tail widens. 256 by 16.
+ */
+export function makeStreak(): Texture {
+  const width = 256;
+  const height = 16;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return Texture.WHITE;
+
+  const image = ctx.createImageData(width, height);
+  const noise = ditherer(0x5e7a);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const u = x / (width - 1);
+      const v = ((y + 0.5) / height) * 2 - 1;
+      const narrow = 0.55 - 0.35 * u;
+      const a = Math.exp(-Math.pow(v / narrow, 2) * 3) * Math.pow(1 - u, 1.6) * Math.min(1, u * 30 + 0.5);
+      const at = (y * width + x) * 4;
+      image.data[at] = 255;
+      image.data[at + 1] = 255;
+      image.data[at + 2] = 255;
+      image.data[at + 3] = a <= 0 ? 0 : Math.max(0, Math.min(255, Math.round(a * 255 + noise())));
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  return Texture.from(canvas);
+}

@@ -29,6 +29,8 @@ import { STAGES, type Stage } from '../src/sim/stages';
  *   &world=desert        the planet's fork (or ocean)
  *   &ladder=9            where the view stands, as a point on the ladder (default: the stage's)
  *   &spawn=150           how fast things fall in; late in a real run it is much faster than 30
+ *   &sight=comet         a rare sight, after two seconds (or meteors, flare, nova); &at= as above,
+ *                        and &seed= draws a different one
  */
 
 const parent = document.getElementById('field') as HTMLElement;
@@ -44,6 +46,10 @@ const params = new URLSearchParams(location.search);
 const field = await createField(parent, {
   // For scripted screenshots: when a released star reached its place, in page time.
   onArrive: () => ((window as unknown as { arrivedAt?: number }).arrivedAt = performance.now()),
+  onSight: (kind) => {
+    (window as unknown as { sightSeen?: number }).sightSeen = performance.now();
+    label.textContent = `${label.textContent}  ·  seen: ${kind}`;
+  },
 });
 
 function looked(base: FieldRates, look: Stage['look']): FieldRates {
@@ -147,5 +153,14 @@ if (promoteTo) {
       const ladder = STAGES.indexOf(promoteTo);
       field.setRates(looked({ ...rates, coreScale: promoteTo.look.scale, rings, ladder }, promoteTo.look));
     }, turnDelay(kind) * 1000);
+  }, Number(params.get('at') ?? 2) * 1000);
+}
+
+const sight = params.get('sight');
+if (sight === 'comet' || sight === 'meteors' || sight === 'flare' || sight === 'nova') {
+  setTimeout(() => {
+    // For scripted screenshots: when the sight began, in page time.
+    (window as unknown as { sightStart?: number }).sightStart = performance.now();
+    if (!field.sight(sight, Number(params.get('seed') ?? 7))) label.textContent = `${label.textContent}  ·  no ${sight} here`;
   }, Number(params.get('at') ?? 2) * 1000);
 }

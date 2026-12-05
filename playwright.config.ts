@@ -11,6 +11,8 @@ const executablePath = process.env.CHROMIUM_PATH;
 
 export default defineConfig({
   testDir: './tests/e2e',
+  // No longer than the game waits before a rare sight can come by chance (`FIRST_SIGHT_AFTER`),
+  // so no test ever has one wander into what it measures.
   timeout: 60_000,
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
