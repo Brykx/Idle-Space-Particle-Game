@@ -720,7 +720,7 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     // The body comes and goes slowly: a star let go fades out from under its shell, and the
     // next run's first speck of dust fades in.
     presence += ((rates.present ? 1 : 0) - presence) * (1 - Math.exp(-0.8 * dt));
-    sky.frame(dt, rates.reducedMotion);
+    sky.frame(dt, rates.reducedMotion, wallDt);
     nebulaLevel += (nebulaTarget * Math.sqrt(Math.max(0, rates.density)) - nebulaLevel) * (1 - Math.exp(-0.4 * dt));
     nebula.alpha = nebulaLevel * (1 - m.dim);
     sky.setDim(m.dim);

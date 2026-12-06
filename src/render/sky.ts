@@ -88,7 +88,12 @@ export interface SkyLayer {
    * is called once, at its brightest.
    */
   merger(seed: number, onSeen: () => void): boolean;
-  frame(dt: number, reducedMotion: boolean): void;
+  /**
+   * `wallDt` is real time, capped at a second: the nova and the merger run on it, as the sky's
+   * turning runs on the wall clock, so they come and go at the same pace however slowly the
+   * frames do.
+   */
+  frame(dt: number, reducedMotion: boolean, wallDt?: number): void;
 }
 
 interface Placed {
@@ -505,7 +510,7 @@ export function createSky(textures: { star: Texture; glow: Texture; ring: Textur
       return true;
     },
 
-    frame(dt: number, reducedMotion: boolean): void {
+    frame(dt: number, reducedMotion: boolean, wallDt = dt): void {
       view.rotation = reducedMotion ? 0 : ((Date.now() / 1000) % TURN_SECONDS) / TURN_SECONDS * Math.PI * 2;
 
       // A star that has arrived without a welcome fades in; one still held stays dark.
@@ -545,7 +550,7 @@ export function createSky(textures: { star: Texture; glow: Texture; ring: Textur
       if (changed) applyLook();
 
       if (nova) {
-        nova.t += dt;
+        nova.t += wallDt;
         const t = nova.t;
         // Up to its brightest in a couple of seconds, held, then a long fade, reddening as it
         // goes: a nova's last light is the glow of its hydrogen.
@@ -571,7 +576,7 @@ export function createSky(textures: { star: Texture; glow: Texture; ring: Textur
       }
 
       if (merger) {
-        merger.t += dt;
+        merger.t += wallDt;
         const t = merger.t;
         const level =
           t < MERGER_RISE
