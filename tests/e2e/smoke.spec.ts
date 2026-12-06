@@ -672,18 +672,31 @@ test.describe('the game runs', () => {
     // Already answered: exactly one of the two is the planet's.
     await expect(fork.locator('[aria-pressed="true"]')).toHaveCount(1);
 
-    const warmthAfter = async (option: 'ocean' | 'desert'): Promise<number> => {
+    const choose = async (option: 'ocean' | 'desert'): Promise<void> => {
       await fork.locator(`[data-option="${option}"]`).click();
       await expect(fork.locator(`[data-option="${option}"]`)).toHaveAttribute('aria-pressed', 'true');
-      // The surface eases to its answer over a few seconds.
-      await page.waitForTimeout(6000);
-      const light = await readLight(page);
-      return meanOf(light.slice(-8), (s) => s.warm);
     };
-    const ocean = await warmthAfter('ocean');
-    const desert = await warmthAfter('desert');
+    const warmth = async (): Promise<number> => meanOf((await readLight(page)).slice(-8), (s) => s.warm);
+    // The surface eases to its answer over a few seconds of the field's own time, which on a
+    // software renderer drawing a few frames a second is many more seconds of the test's. So
+    // wait for it to stop changing, rather than for a time that suits one machine.
+    const settled = async (): Promise<number> => {
+      let last = Number.NaN;
+      for (let i = 0; i < 14; i++) {
+        await page.waitForTimeout(1500);
+        const now = await warmth();
+        if (Math.abs(now - last) < 0.75) return now;
+        last = now;
+      }
+      return last;
+    };
+    await choose('ocean');
+    const ocean = await settled();
+    await choose('desert');
     // Measured at about 28 apart.
-    expect(desert, 'a desert is redder than an ocean').toBeGreaterThan(ocean + 15);
+    await expect
+      .poll(warmth, { message: 'a desert is redder than an ocean', timeout: 30_000, intervals: [1000] })
+      .toBeGreaterThan(ocean + 15);
 
     // Kept: a new page, not a reload, so the seed does not write the old save back.
     const returning = await page.context().newPage();
@@ -804,7 +817,7 @@ test.describe('now and then', () => {
 
     await openSheet(page, 'Journal');
     const seen = page.getByTestId('seen');
-    await expect(seen.locator('li')).toHaveCount(4);
+    await expect(seen.locator('li')).toHaveCount(8);
     await expect(seen.locator('li.seen')).toHaveCount(1);
     await expect(seen.locator('li.seen .name')).toHaveText('A meteor stream');
     await expect(seen.locator('li.seen .when')).toContainText('Once');
@@ -837,6 +850,35 @@ test.describe('now and then', () => {
     expect(errors, 'nothing thrown while it flared').toEqual([]);
   });
 
+  test('leaves a planet scarred where something strikes it', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    await seedSave(page, { mass: '1e9', totalMassEver: '1e9' });
+    await page.goto('/?sight=impact');
+    await expect(page.locator('.stage-name')).toHaveText('Planet');
+    // Named when it strikes, a couple of seconds after it comes into view.
+    await expect(page.locator('.whisper .title')).toHaveText('An impact', { timeout: 30_000 });
+    expect(errors, 'nothing thrown while it struck').toEqual([]);
+  });
+
+  test('keeps the rarest unnamed in the Journal until one has come', async ({ page }) => {
+    await seedSave(page, { mass: '1e9', totalMassEver: '1e9' });
+    await page.goto('/');
+    await openSheet(page, 'Journal');
+    const seen = page.getByTestId('seen');
+    await expect(seen.locator('li')).toHaveCount(8);
+    await expect(seen.locator('li', { hasText: 'Something rarer' })).toHaveCount(2);
+    await expect(seen).not.toContainText('Two stars, becoming one');
+
+    // Two stars merging, far off: the sky's own, so it can come whatever is in the middle. The
+    // same page, so only one renderer is drawing; the seed comes back with it, still unseen.
+    await page.goto('/?sight=merger');
+    await expect(page.locator('.whisper .title')).toHaveText('Two stars, becoming one', { timeout: 30_000 });
+    await openSheet(page, 'Journal');
+    await expect(page.getByTestId('seen').locator('li.seen .name')).toHaveText('Two stars, becoming one');
+    await expect(page.getByTestId('seen').locator('li', { hasText: 'Something rarer' })).toHaveCount(1);
+  });
+
   test('with reduced motion, only the sky has anything to show', async ({ page }) => {
     await seedSave(page, { mass: '1e9', totalMassEver: '1e9', settings: { reducedMotion: true } });
     // A stream is motion, so it does not come, however it is asked for.
@@ -848,10 +890,8 @@ test.describe('now and then', () => {
     await expect(page.getByTestId('seen').locator('li.seen')).toHaveCount(0);
 
     // A nova is a star brightening where it stands.
-    const second = await page.context().newPage();
-    await second.goto('/?sight=nova');
-    await expect(second.locator('.whisper .title')).toHaveText('A nova', { timeout: 30_000 });
-    await second.close();
+    await page.goto('/?sight=nova');
+    await expect(page.locator('.whisper .title')).toHaveText('A nova', { timeout: 30_000 });
   });
 });
 

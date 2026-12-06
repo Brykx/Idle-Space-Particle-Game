@@ -1,5 +1,5 @@
 import { Container, Particle, ParticleContainer, Sprite, Text, type Texture } from 'pixi.js';
-import { RING_RADIUS } from './nebula';
+import { ECHO_RADIUS, RING_RADIUS } from './nebula';
 
 /**
  * The night sky, and your stars in it.
@@ -82,7 +82,18 @@ export interface SkyLayer {
    * already showing. `onSeen` is called once, at its brightest.
    */
   nova(seed: number, onSeen: () => void): boolean;
-  frame(dt: number, reducedMotion: boolean): void;
+  /**
+   * Two stars far off becoming one: a red star swelling where a faint one was, and rings of
+   * its light spreading through the dust round it. False if one is already showing. `onSeen`
+   * is called once, at its brightest.
+   */
+  merger(seed: number, onSeen: () => void): boolean;
+  /**
+   * `wallDt` is real time, capped at a second: the nova and the merger run on it, as the sky's
+   * turning runs on the wall clock, so they come and go at the same pace however slowly the
+   * frames do.
+   */
+  frame(dt: number, reducedMotion: boolean, wallDt?: number): void;
 }
 
 interface Placed {
@@ -109,6 +120,28 @@ interface Nova {
   onSeen: () => void;
 }
 
+/**
+ * A merger's life, in seconds. Slower than a nova, redder, and it lasts: what is left of two
+ * stars that became one swells and cools for a long time.
+ */
+const MERGER_RISE = 4;
+const MERGER_HOLD = 12;
+const MERGER_END = 130;
+/** When each shell of echoed light sets out, how long it takes to spread, and its colour. */
+const ECHOES: Array<{ at: number; spread: number; colour: number }> = [
+  { at: 6, spread: 70, colour: 0xffb48c },
+  { at: 20, spread: 80, colour: 0xa8c8ff },
+];
+
+interface Merger {
+  t: number;
+  point: Sprite;
+  glow: Sprite;
+  echoes: Sprite[];
+  seen: boolean;
+  onSeen: () => void;
+}
+
 interface Arrival {
   id: number;
   t: number;
@@ -118,7 +151,7 @@ interface Arrival {
   end: number;
 }
 
-export function createSky(textures: { star: Texture; glow: Texture; ring: Texture }): SkyLayer {
+export function createSky(textures: { star: Texture; glow: Texture; ring: Texture; echo: Texture }): SkyLayer {
   const view = new Container();
   const background = new ParticleContainer({ dynamicProperties: {} });
   background.blendMode = 'add';
@@ -132,6 +165,7 @@ export function createSky(textures: { star: Texture; glow: Texture; ring: Textur
   let held: number | null = null;
   let arrival: Arrival | null = null;
   let nova: Nova | null = null;
+  let merger: Merger | null = null;
   const placed = new Map<number, Placed>();
   /** Where the background's faint stars are, in the turning frame: a nova is one of them. */
   let faint: Array<{ x: number; y: number }> = [];
@@ -235,6 +269,15 @@ export function createSky(textures: { star: Texture; glow: Texture; ring: Textur
     // A sky with no faint star in a good place: anywhere good will do.
     const angle = next() * Math.PI * 2;
     return view.toLocal({ x: width / 2 + Math.cos(angle) * clear * 1.4, y: height / 2 + Math.sin(angle) * clear * 1.1 });
+  }
+
+  function endMerger(): void {
+    if (!merger) return;
+    for (const sprite of [merger.glow, merger.point, ...merger.echoes]) {
+      mine.removeChild(sprite);
+      sprite.destroy();
+    }
+    merger = null;
   }
 
   function endNova(): void {
@@ -440,7 +483,34 @@ export function createSky(textures: { star: Texture; glow: Texture; ring: Textur
       return true;
     },
 
-    frame(dt: number, reducedMotion: boolean): void {
+    merger(seed: number, onSeen: () => void): boolean {
+      if (merger) return false;
+      let state = (seed ^ 0x5a17) >>> 0 || 1;
+      const next = (): number => {
+        state = (state * 1664525 + 1013904223) >>> 0;
+        return state / 4294967296;
+      };
+      const at = novaPlace(next);
+      const make = (texture: Texture): Sprite => {
+        const sprite = new Sprite(texture);
+        sprite.anchor.set(0.5);
+        sprite.blendMode = 'add';
+        sprite.position.set(at.x, at.y);
+        sprite.alpha = 0;
+        mine.addChild(sprite);
+        return sprite;
+      };
+      // Broken arcs rather than rings: the echo is the dust round it, lit a shell at a time.
+      const echoes = ECHOES.map((_, k) => {
+        const echo = make(textures.echo);
+        echo.rotation = next() * Math.PI * 2 + k;
+        return echo;
+      });
+      merger = { t: 0, glow: make(textures.glow), point: make(textures.star), echoes, seen: false, onSeen };
+      return true;
+    },
+
+    frame(dt: number, reducedMotion: boolean, wallDt = dt): void {
       view.rotation = reducedMotion ? 0 : ((Date.now() / 1000) % TURN_SECONDS) / TURN_SECONDS * Math.PI * 2;
 
       // A star that has arrived without a welcome fades in; one still held stays dark.
@@ -480,7 +550,7 @@ export function createSky(textures: { star: Texture; glow: Texture; ring: Textur
       if (changed) applyLook();
 
       if (nova) {
-        nova.t += dt;
+        nova.t += wallDt;
         const t = nova.t;
         // Up to its brightest in a couple of seconds, held, then a long fade, reddening as it
         // goes: a nova's last light is the glow of its hydrogen.
@@ -503,6 +573,43 @@ export function createSky(textures: { star: Texture; glow: Texture; ring: Textur
           nova.onSeen();
         }
         if (t >= NOVA_END) endNova();
+      }
+
+      if (merger) {
+        merger.t += wallDt;
+        const t = merger.t;
+        const level =
+          t < MERGER_RISE
+            ? easeOut(t / MERGER_RISE)
+            : t < MERGER_HOLD
+              ? 1
+              : Math.exp(-(t - MERGER_HOLD) / 30) * (1 - Math.max(0, Math.min(1, (t - MERGER_END + 15) / 15)));
+        // Red, and redder as it cools: what two stars leave when they merge is swollen and cold.
+        const colour = mixColour(0xffd9a8, 0xff6e4a, Math.max(0, Math.min(1, (t - MERGER_RISE) / 46)));
+        merger.point.tint = colour;
+        merger.point.alpha = Math.min(1, level * 1.3);
+        merger.point.scale.set(0.03 + 0.09 * level);
+        merger.glow.tint = colour;
+        merger.glow.alpha = 0.55 * level;
+        merger.glow.scale.set(0.08 + 0.3 * level);
+        // The echoes: its light reaching the dust round it, shell by shell, long after the flash.
+        // They spread, which is motion, so reduced motion leaves them out.
+        merger.echoes.forEach((ring, k) => {
+          const echo = ECHOES[k];
+          if (!echo) return;
+          const age = t - echo.at;
+          ring.visible = !reducedMotion && age > 0;
+          if (!ring.visible) return;
+          const r = 8 + 120 * easeOut(age / echo.spread);
+          ring.scale.set(r / ECHO_RADIUS);
+          ring.tint = echo.colour;
+          ring.alpha = 0.45 * Math.min(1, age / 4) * (1 - Math.max(0, Math.min(1, (age - 40) / 40)));
+        });
+        if (!merger.seen && t >= MERGER_RISE) {
+          merger.seen = true;
+          merger.onSeen();
+        }
+        if (t >= MERGER_END) endMerger();
       }
     },
   };

@@ -25,8 +25,9 @@ src/
                        # and the signatures: rounding, the swallow, a change of class
     orbits.ts          # the system round the body: moons and rings
     camera.ts          # how far back the view stands as the body grows
-    sights.ts          # a comet, a meteor stream and a flare, in the field's own space
-                       # (the nova is the sky's: a faint star of the background flaring)
+    sights.ts          # a comet, a meteor stream, a flare, a wanderer and an impact, in the
+                       # field's own space (the nova and the merger are the sky's)
+    paths.ts           # the orbits the sights take: Barker's equation, Kepler's for a hyperbola
     release.ts         # a shell of gas or a supernova, and the light rising to its place
     nebula.ts          # the cloud's nebula, the shell, and the sights' tails, streaks and
                        # prominence, generated on a canvas
@@ -41,7 +42,7 @@ src/
   main.ts
 tests/
   economy  automation  sky  promotion  stages  energy  save  balance  numbers  field
-  system  sights  camera  moment
+  system  sights  camera  moment  paths
   e2e/smoke.spec.ts    # the browser, including a phone viewport and the audio
 tools/
   balance.ts           # headless pacing and career sim -> time to stage, day to class

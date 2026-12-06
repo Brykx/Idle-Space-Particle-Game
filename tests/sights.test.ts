@@ -26,29 +26,55 @@ function at(stageId: string | null): GameState {
 }
 
 describe('what can be seen', () => {
-  it('between stars, only the sky: a nova', () => {
-    expect(possibleSights(at(null), false)).toEqual(['nova']);
+  it('between stars, only the sky: a nova, or two stars merging', () => {
+    expect(possibleSights(at(null), false).sort()).toEqual(['merger', 'nova']);
   });
 
-  it('with a body, comets and meteor streams too; flares only once it is a star', () => {
-    expect(possibleSights(at('planet'), false).sort()).toEqual(['comet', 'meteors', 'nova']);
+  it('with a body, comets, streams and wanderers too; impacts where there is a surface', () => {
+    expect(possibleSights(at('dust'), false).sort()).toEqual(['comet', 'merger', 'meteors', 'nova', 'wanderer']);
+    expect(possibleSights(at('planet'), false).sort()).toEqual(['comet', 'impact', 'merger', 'meteors', 'nova', 'wanderer']);
+    for (const stage of ['pebble', 'asteroid', 'protoplanet', 'gasGiant', 'brownDwarf']) {
+      expect(possibleSights(at(stage), false)).toContain('impact');
+    }
+  });
+
+  it('flares, and a wanderer falling in, only once it is a star; and nothing strikes a star', () => {
     expect(possibleSights(at('brownDwarf'), false)).not.toContain('flare');
-    expect(possibleSights(at('redDwarf'), false).sort()).toEqual(['comet', 'flare', 'meteors', 'nova']);
+    expect(possibleSights(at('brownDwarf'), false)).not.toContain('swallowed');
+    expect(possibleSights(at('redDwarf'), false).sort()).toEqual([
+      'comet',
+      'flare',
+      'merger',
+      'meteors',
+      'nova',
+      'swallowed',
+      'wanderer',
+    ]);
   });
 
   it('with reduced motion, only what does not move', () => {
-    expect(possibleSights(at('yellowDwarf'), true)).toEqual(['nova']);
+    expect(possibleSights(at('yellowDwarf'), true).sort()).toEqual(['merger', 'nova']);
   });
 });
 
 describe('how rare', () => {
   it('comes to about one sight every ten minutes of watching, all together', () => {
-    const perSecond = SIGHT_LIST.reduce((sum, def) => sum + 1 / def.every, 0);
-    const minutes = 1 / perSecond / 60;
-    expect(minutes).toBeGreaterThan(6);
-    expect(minutes).toBeLessThan(12);
+    // At a planet, where most of the ordinary ones can happen, and with the gap after each.
+    const possible = possibleSights(at('planet'), false);
+    const perSecond = SIGHT_LIST.filter((def) => possible.includes(def.kind)).reduce((sum, def) => sum + 1 / def.every, 0);
+    const minutes = (1 / perSecond + SIGHT_GAP) / 60;
+    expect(minutes).toBeGreaterThan(7);
+    expect(minutes).toBeLessThan(14);
     // And never two within minutes of each other.
     expect(SIGHT_GAP).toBeGreaterThanOrEqual(120);
+  });
+
+  it('keeps the rarest for hours of watching, and the rest within the hour', () => {
+    for (const def of SIGHT_LIST) {
+      if (def.tier === 'rarest') expect(def.every).toBeGreaterThanOrEqual(8 * 3600);
+      else expect(def.every).toBeLessThanOrEqual(3600);
+    }
+    expect(SIGHT_LIST.filter((def) => def.tier === 'rarest').map((def) => def.kind).sort()).toEqual(['merger', 'swallowed']);
   });
 
   it('has no memory: the chance in a step depends only on the step', () => {

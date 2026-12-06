@@ -109,6 +109,7 @@ behind it.
 | A stretched sprite needs no silhouette | The same streak trick turned every lit meteoroid into a lozenge |
 | Seed anything generated | A sky that reshuffles when you resize the window stops being a place |
 | Measure, do not squint | A "dark rounded square" around the star turned out to be a uniform 7.2 either side |
+| A frame is not a time step | Motes stepped clean over the dust core between frames: a 60 Hz screen caught a third of what it should, a 30 Hz one almost none |
 
 ---
 
@@ -187,7 +188,7 @@ Costs are rough: **S** is an afternoon, **M** is a day or two, **L** is a week o
 | M1 | ~~**Promotion sequence**~~ — **done** | M | Promotions are the spine of the run | Gather, stillness, turn: the field slows to a drift and its streaks shorten to points, the body warms, and at the turn the new body, its name and a bell arrive together while one faint wave crosses the field. First Light has its own: darkness, a pinpoint, the catch, and a front of light that turns every rock to the new star. Three more carry a signature: the asteroid pulling itself round, molten, and cooling into the protoplanet; the planet swallowed by a gathering envelope; a star's new temperature spreading from the middle of its disc. A star reaching your sky flares, rings, shows its name, and ripples through the rest |
 | M2 | ~~**Pulse feedback**~~ — superseded | S | | The pulse no longer pays, so it became a stir: a ripple where you touched and a swirl in what is near it |
 | M3 | **Idle breathing on everything** | S | Already there on the core | Leave it |
-| M4 | ~~**Rare sights**~~ — **done** | M | Something for whoever is watching, which the game had nothing of | A meteor stream from one radiant, a comet on a parabola timed by Barker's equation, a prominence lifting off a star's limb, and a faint background star flaring as a nova. In the field's own space and on its clock, so a body passes in front of them and a moment's stillness holds them. Only while watched, about once in ten minutes of it; the Journal lists what you have seen. A moon's shadow on its planet was the first idea and cannot happen: the moons orbit in the field's plane and the light comes from well out of it |
+| M4 | ~~**Rare sights**~~ — **done** | M | Something for whoever is watching, which the game had nothing of | A meteor stream from one radiant, a comet on a parabola timed by Barker's equation, a starless planet on a hyperbola pulling the dust after it, an impact leaving a crater or a string of stains that turn with the body, a prominence lifting off a star's limb, and a faint background star flaring as a nova; once in a long while, a wanderer falling into the star, or a merger far off with its light echo spreading through the dust. In the field's own space and on its clock, so a body passes in front of them and a moment's stillness holds them. Only while watched, about once in ten minutes of it; the Journal lists what you have seen. A moon's shadow on its planet was the first idea and cannot happen: the moons orbit in the field's plane and the light comes from well out of it |
 
 ### 3.8 Sound
 

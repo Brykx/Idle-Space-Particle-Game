@@ -214,17 +214,40 @@ to be looking.
   edge, whips round and drifts out again over most of a minute. Its blue ion tail points
   straight away from the light and its warm dust tail fans back along its path, and the light
   is whatever lights the rocks: the distant sun round a dark body, the core round a star.
+- **A wanderer**: a planet with no star of its own — a cold, banded giant, as most of the
+  ones found so far are — on a hyperbola timed by Kepler's equation, so it swings past rather
+  than round and is on its way out again. It is lit as the moons are, and it has gravity: the
+  dust swerves after it, and some of it lands on it.
+- **An impact**: something large comes in fast from the edge of the screen and strikes the
+  face turned towards you — a flash, a spray of ejecta arcing out and falling back, and a
+  scar. On rock it is a crater that glows and cools; in the cloud deck of a giant or a brown
+  dwarf it is a string of fragments into the same point of the sky, and because the planet
+  turns between them they leave a line of dark stains along one latitude, as a broken comet
+  did to Jupiter in 1994. The scar is drawn on the surface itself, so it turns away with the
+  body and comes back round.
 - **A flare**: a loop of the star's own gas rising off its limb, lifting away and fading.
   Only a star has one.
 - **A nova**: one of the faint stars of the background brightening to the brightest point in
-  the sky, holding, and fading over a minute or so as it reddens. The one that can happen
-  between stars, and the only one under reduced motion, since it does not move.
+  the sky, holding, and fading over a minute or so as it reddens. It can happen between stars,
+  and under reduced motion, since it does not move.
+
+And two that come once in a long while, ten hours of watching or so, which the Journal lists
+only as *something rarer* until they have come:
+
+- **A wanderer, swallowed**: one that came in too close to a star. It crosses the star's face
+  dark, lit from behind, and falls in: a flash, a ripple of light spreading from where it went
+  in, a spray of what is left of it, and the star brightening for a while. It happens to a
+  wanderer and never to one of your planets, so nothing you made is ever lost to it.
+- **Two stars, becoming one**: far off in the sky, a faint star swelling red as a pair merges,
+  and its light reaching the dust round it a shell at a time — broken arcs spreading outwards
+  long after the flash, as round V838 Monocerotis. Between stars too, and under reduced motion
+  without the echo, which is motion.
 
 The rules are what keep them pleasant rather than demanding. They come only while the page
 is in front of someone, with a field to show them, and never over a moment. Each kind that
 can happen has a memoryless chance per second of watching — together about one sight in ten
-minutes — the first no sooner than a minute after the page opens, and none within three
-minutes of the last. Time away is not watching, so nothing is ever owed and nothing is made
+minutes at a planet — the first no sooner than a minute after the page opens, and none within
+three minutes of the last. Time away is not watching, so nothing is ever owed and nothing is made
 up for. There is nothing to click and nothing to gain: they do not touch the economy.
 
 When one is far enough on screen to have been seen — the field decides that, not a clock — a
@@ -313,6 +336,13 @@ All of the above is built. Where the build differs from the plan, the build won:
   a short version of the same breath, so a late career's quick climb is not a light show.
 - **Rocks are lit by stars, not by a brown dwarf.** A brown dwarf glows, but far too dimly to
   light anything; the first body that lights the field is the one First Light makes.
+- **The field takes smaller steps near the core.** It moved each particle once a frame, and a
+  mote on its last turn round the fifteen-pixel dust core moves further than that in one: it
+  stepped clean over the core. Against a fine reference a 60 Hz screen caught three in ten of
+  the motes that should have landed at Dust, and a 30 Hz one almost none. Now each particle
+  steps a small part of its own orbit at a time, by leapfrog, and a step that passes through
+  the core lands; every frame rate from 20 to 144 catches within a few percent of the
+  reference, for a twentieth of a millisecond a frame.
 - **A body keeps its own colour as it dissolves.** Both sides of a promotion used to take the
   new stage's colour as it eased in, so a planet turned orange under its own envelope. And
   where two solid bodies hand over, the old one stays whole underneath the new rather than
