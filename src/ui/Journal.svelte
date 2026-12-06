@@ -2,14 +2,16 @@
   import type { View } from '../game.svelte';
   import Stages from './Stages.svelte';
   import Achievements from './Achievements.svelte';
+  import Seen from './Seen.svelte';
 
   const { view }: { view: View } = $props();
 </script>
 
-<!-- The record: where the ladder goes, what you have done, and how long you have been here. -->
+<!-- The record: where the ladder goes, what you have done and seen, and how long you have been here. -->
 <section class="journal" data-testid="journal">
   <Stages {view} />
   <Achievements {view} />
+  <Seen {view} />
 
   <dl class="stats">
     <div><dt>Time played</dt><dd class="num">{view.playTime}</dd></div>

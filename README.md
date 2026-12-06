@@ -29,6 +29,11 @@ touches the economy, and every star in your sky is listed with what it was.
 **The view steps back as it grows,** so a blue supergiant towers over the field it is
 swallowing instead of being a bigger ball.
 
+**Now and then, something passes through** â€” a meteor stream, a comet swinging round the
+body, a flare off a star's limb, a nova in the sky behind. Only while someone is watching,
+about once in ten minutes of it, and never made up for afterwards; nothing to click, and the
+Journal remembers what you have seen.
+
 **Promotions are moments.** The field holds its breath, and the new body arrives with its
 name and a bell. Where the physics is the event, you see it: the asteroid pulls itself round,
 molten, and cools into a protoplanet; a gas envelope gathers round the planet and swallows
@@ -74,8 +79,8 @@ and the particle budget are three independent concerns rather than one tangle â€
 
 ```
 src/sim/      pure economy: numbers, upgrades, stages, clouds and the sky as data;
-              rates, automation, offline, forecasts, saves
-src/render/   the field, the sky, the release; the only place Pixi is imported
+              rates, automation, offline, forecasts, saves; the rules for rare sights
+src/render/   the field, the sky, the release, the sights; the only place Pixi is imported
 src/audio/    the generated ambience
 src/ui/       Svelte components: the caption, the sheet and its pages
 src/game.svelte.ts   the loop: 20 Hz fixed tick, wall-clock reconciliation, autosave

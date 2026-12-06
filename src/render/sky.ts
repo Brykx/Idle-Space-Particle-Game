@@ -77,6 +77,11 @@ export interface SkyLayer {
   screenPositionOf(id: number): { x: number; y: number } | null;
   /** 0..1, how far the whole sky is dimmed. First Light darkens it, briefly. */
   setDim(dim: number): void;
+  /**
+   * A nova: one of the faint stars in the background flaring up for a while. False if one is
+   * already showing. `onSeen` is called once, at its brightest.
+   */
+  nova(seed: number, onSeen: () => void): boolean;
   frame(dt: number, reducedMotion: boolean): void;
 }
 
@@ -89,6 +94,19 @@ interface Placed {
   glowSize: number;
   x: number;
   y: number;
+}
+
+/** A nova's life, in seconds: up to its brightest, held there, and a long fade. */
+const NOVA_RISE = 2.4;
+const NOVA_HOLD = 7;
+const NOVA_END = 80;
+
+interface Nova {
+  t: number;
+  point: Sprite;
+  glow: Sprite;
+  seen: boolean;
+  onSeen: () => void;
 }
 
 interface Arrival {
@@ -113,7 +131,10 @@ export function createSky(textures: { star: Texture; glow: Texture; ring: Textur
   let stars: SkyStar[] = [];
   let held: number | null = null;
   let arrival: Arrival | null = null;
+  let nova: Nova | null = null;
   const placed = new Map<number, Placed>();
+  /** Where the background's faint stars are, in the turning frame: a nova is one of them. */
+  let faint: Array<{ x: number; y: number }> = [];
 
   /**
    * How far out your stars may sit: the whole of the turning disc, as the background does.
@@ -158,6 +179,7 @@ export function createSky(textures: { star: Texture; glow: Texture; ring: Textur
     const bandCos = Math.cos(bandAngle);
     const bandSin = Math.sin(bandAngle);
     const bandWidth = Math.min(width, height) * 0.32;
+    faint = [];
 
     for (let i = 0; i < count; i++) {
       const inBand = random() < 0.34;
@@ -189,8 +211,38 @@ export function createSky(textures: { star: Texture; glow: Texture; ring: Textur
       p.scaleX = p.scaleY = 0.012 + magnitude * 0.05;
       p.tint = mixColour(0xffd2a1, 0xcfe0ff, heat);
       background.addParticle(p);
+      if (magnitude < 0.2) faint.push({ x, y });
     }
     background.update();
+  }
+
+  /** A faint star in the background that is on screen now, clear of the middle and the edges. */
+  function novaPlace(next: () => number): { x: number; y: number } {
+    const clear = Math.min(width, height) * 0.24;
+    const fits = (at: { x: number; y: number }): boolean => {
+      const g = view.toGlobal(at);
+      return (
+        g.x > width * 0.1 &&
+        g.x < width * 0.9 &&
+        g.y > height * 0.12 &&
+        g.y < height * 0.88 &&
+        Math.hypot(g.x - width / 2, g.y - height / 2) > clear
+      );
+    };
+    const candidates = faint.filter(fits);
+    const chosen = candidates[Math.floor(next() * candidates.length)];
+    if (chosen) return chosen;
+    // A sky with no faint star in a good place: anywhere good will do.
+    const angle = next() * Math.PI * 2;
+    return view.toLocal({ x: width / 2 + Math.cos(angle) * clear * 1.4, y: height / 2 + Math.sin(angle) * clear * 1.1 });
+  }
+
+  function endNova(): void {
+    if (!nova) return;
+    mine.removeChild(nova.glow, nova.point);
+    nova.glow.destroy();
+    nova.point.destroy();
+    nova = null;
   }
 
   function rebuildMine(): void {
@@ -365,6 +417,29 @@ export function createSky(textures: { star: Texture; glow: Texture; ring: Textur
       view.alpha = 1 - Math.max(0, Math.min(1, dim));
     },
 
+    nova(seed: number, onSeen: () => void): boolean {
+      if (nova) return false;
+      let state = seed >>> 0 || 1;
+      const next = (): number => {
+        state = (state * 1664525 + 1013904223) >>> 0;
+        return state / 4294967296;
+      };
+      const at = novaPlace(next);
+      const glow = new Sprite(textures.glow);
+      glow.anchor.set(0.5);
+      glow.blendMode = 'add';
+      const point = new Sprite(textures.star);
+      point.anchor.set(0.5);
+      point.blendMode = 'add';
+      glow.position.set(at.x, at.y);
+      point.position.set(at.x, at.y);
+      glow.alpha = 0;
+      point.alpha = 0;
+      mine.addChild(glow, point);
+      nova = { t: 0, point, glow, seen: false, onSeen };
+      return true;
+    },
+
     frame(dt: number, reducedMotion: boolean): void {
       view.rotation = reducedMotion ? 0 : ((Date.now() / 1000) % TURN_SECONDS) / TURN_SECONDS * Math.PI * 2;
 
@@ -403,6 +478,32 @@ export function createSky(textures: { star: Texture; glow: Texture; ring: Textur
       }
 
       if (changed) applyLook();
+
+      if (nova) {
+        nova.t += dt;
+        const t = nova.t;
+        // Up to its brightest in a couple of seconds, held, then a long fade, reddening as it
+        // goes: a nova's last light is the glow of its hydrogen.
+        const level =
+          t < NOVA_RISE
+            ? easeOut(t / NOVA_RISE)
+            : t < NOVA_HOLD
+              ? 1
+              : Math.exp(-(t - NOVA_HOLD) / 20) * (1 - Math.max(0, Math.min(1, (t - NOVA_END + 15) / 15)));
+        const colour = mixColour(0xf2f6ff, 0xffb2a0, Math.max(0, Math.min(1, (t - NOVA_HOLD) / 30)));
+        nova.point.tint = colour;
+        // Nothing of its own at either end: it is the faint star under it, brightening.
+        nova.point.alpha = Math.min(1, level * 1.3);
+        nova.point.scale.set(0.02 + 0.08 * level);
+        nova.glow.tint = colour;
+        nova.glow.alpha = 0.5 * level;
+        nova.glow.scale.set(0.06 + 0.2 * level);
+        if (!nova.seen && t >= NOVA_RISE) {
+          nova.seen = true;
+          nova.onSeen();
+        }
+        if (t >= NOVA_END) endNova();
+      }
     },
   };
 }

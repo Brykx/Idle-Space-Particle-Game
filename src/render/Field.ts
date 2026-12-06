@@ -12,11 +12,23 @@ import { DEFAULT_TUNING, ParticlePool, type FieldGeometry } from './pool';
 import { LUMINOUS, makeSceneTextures } from './textures';
 import { createSky, type SkyStar } from './sky';
 import { createRelease, type ReleaseSpec } from './release';
-import { hueColour, makeGlare, makeNebula, makeRing, makeShell, RING_RADIUS } from './nebula';
+import {
+  hueColour,
+  makeArc,
+  makeGlare,
+  makeNebula,
+  makeRing,
+  makeShell,
+  makeStreak,
+  makeTail,
+  RING_RADIUS,
+} from './nebula';
 import { Moment, QUIET, signatureFor, type MomentKind } from './moment';
 import { createSystem } from './orbits';
 import { cameraAt } from './camera';
+import { createSights, type SightFrame } from './sights';
 import type { BodyKind, GrainKind } from '../sim/stages';
+import type { SightKind } from '../sim/sights';
 
 export type { SkyStar } from './sky';
 export type { ReleaseSpec } from './release';
@@ -101,6 +113,12 @@ export interface FieldHandle {
    * the planet swallowed by its envelope, a star's new temperature spreading across it.
    */
   promote(spec: { kind: MomentKind; colour: number; to?: BodyKind }): void;
+  /**
+   * A rare sight: a comet, a meteor stream, a flare off the star, or a nova in the sky. False
+   * if it cannot be shown now — one is already showing, or there is nothing for it to happen
+   * to — and then it never happened. `onSight` says when one has been seen.
+   */
+  sight(kind: SightKind, seed: number): boolean;
   destroy(): void;
 }
 
@@ -226,6 +244,8 @@ export interface FieldOptions {
   onStir?: () => void;
   /** Called when a released star reaches its place in the sky. */
   onArrive?: () => void;
+  /** Called when a rare sight has been on screen long enough to have been seen. */
+  onSight?: (kind: SightKind) => void;
 }
 
 export async function createField(parent: HTMLElement, options: FieldOptions): Promise<FieldHandle> {
@@ -349,12 +369,15 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
   /** Moons and rings: drawn by shader, so only where the bodies are. */
   const system = bodies ? createSystem() : null;
 
+  /** Comets, meteors and flares: behind the body or in front of it, as they are. */
+  const sights = createSights({ glare, tail: makeTail(), streak: makeStreak(), arc: makeArc() });
+
   app.stage.addChild(sky.view, nebula, field, flood, wave, halo, corePrevious, core);
   if (system) app.stage.addChild(system.back);
-  app.stage.addChild(occluder);
+  app.stage.addChild(sights.back, occluder);
   if (bodies) app.stage.addChild(bodies.view);
   if (system) app.stage.addChild(system.front);
-  app.stage.addChild(spark, flare, release.view, fieldFront, effects, sky.overlay);
+  app.stage.addChild(sights.front, spark, flare, release.view, fieldFront, effects, sky.overlay);
 
   // --- state -------------------------------------------------------------------------
   const tuning = { ...DEFAULT_TUNING };
@@ -464,6 +487,9 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
 
   /** The record a release is carrying to its place, while it is in flight. */
   let releasingStar: number | null = null;
+
+  /** The field as the last frame left it, for a sight starting between frames. */
+  let sightFrame: SightFrame | null = null;
 
   /** The promotion happening now, if one is. */
   let moment: Moment | null = null;
@@ -891,10 +917,19 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       occluder.alpha = (previousBody === 'mote' ? bodyBlend : 1) * presence;
     }
 
+    // The sprite bodies fill 94% of a 256px texture, so their drawn radius is 120 * scale.
+    // The shader bodies inherit that number so the ladder keeps one sense of size.
+    const radius = coreScale * 120;
+    // What lights something in the plane is what lights the rocks: the core once it is a star,
+    // the distant sun before, and at First Light whichever side of the front it is on.
+    const lightAt = (planeRadius: number): number =>
+      m.frontLights
+        ? frontRadius < 0
+          ? 0
+          : Math.max(0, Math.min(1, (frontRadius - planeRadius) / FRONT_SOFT + 0.5))
+        : coreLight;
+
     if (bodies) {
-      // The sprite bodies fill 94% of a 256px texture, so their drawn radius is 120 * scale.
-      // The shader bodies inherit that number so the ladder keeps one sense of size.
-      const radius = coreScale * 120;
       // First Light's light front blows the rings outward and away as it crosses them.
       const disperse = m.frontLights && m.front !== null ? m.front : 0;
       const body: Omit<BodyState, 'alpha'> = {
@@ -958,14 +993,7 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
         rings: ringLevel,
         disperse,
         tint: coreTint,
-        // What lights a moon is what lights the rocks: the core once it is a star, the distant
-        // sun before, and at First Light whichever side of the front the moon is on.
-        lightAt: (planeRadius: number): number =>
-          m.frontLights
-            ? frontRadius < 0
-              ? 0
-              : Math.max(0, Math.min(1, (frontRadius - planeRadius) / FRONT_SOFT + 0.5))
-            : coreLight,
+        lightAt,
         presence,
         reducedMotion: rates.reducedMotion,
       });
@@ -995,6 +1023,22 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     halo.tint = particleTint;
 
     drawMoment(m, frontRadius, squash);
+
+    sightFrame = {
+      centreX: geo.centreX,
+      centreY: geo.centreY,
+      width: app.screen.width,
+      height: app.screen.height,
+      radius,
+      viewRadius: geo.viewRadius,
+      squash,
+      tint: coreTint,
+      lightAt,
+      dim: m.dim,
+      presence,
+      star: shownBody === 'star',
+    };
+    sights.frame(fieldDt, sightFrame);
 
     if (release.running) {
       release.frame(
@@ -1086,7 +1130,10 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       if (next.systemSeed !== rates.systemSeed) system?.setSeed(next.systemSeed);
       // The game shows the new body by its own clock; the wave leaves when it does.
       if (moment && (next.body !== rates.body || next.coreColour !== rates.coreColour)) moment.turnNow();
-      if (next.reducedMotion) moment = null;
+      if (next.reducedMotion) {
+        moment = null;
+        sights.clear();
+      }
       rates = next;
       if (budgetChanged) rebuildPool(next.budget);
       if (motionChanged) layout();
@@ -1134,6 +1181,14 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       if (rates.reducedMotion) return;
       moment = new Moment(spec.kind, spec.to ? signatureFor(shownBody, spec.to) : null);
       momentColour = spec.colour;
+    },
+
+    sight(kind: SightKind, seed: number): boolean {
+      const seen = (): void => options.onSight?.(kind);
+      if (kind === 'nova') return sky.nova(seed, seen);
+      // The rest are motion, and reduced motion leaves them out.
+      if (rates.reducedMotion || !sightFrame) return false;
+      return sights.start(kind, sightFrame, seed, seen);
     },
 
     destroy(): void {

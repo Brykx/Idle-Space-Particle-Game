@@ -104,6 +104,7 @@ import {
 } from './sim/system';
 import { turnDelay } from './render/moment';
 import { createAmbience, type Ambience } from './audio/ambience';
+import { SIGHTS, SIGHT_GAP, SIGHT_LIST, chanceIn, possibleSights, recordSight, type SightKind } from './sim/sights';
 
 /**
  * The loop, and the view the UI reads.
@@ -138,8 +139,25 @@ const MOMENT_AFTER_TURN = 5;
 const ARRIVAL_SECONDS = 7;
 /** More than this unlocking at once is summarised rather than queued one by one. */
 const ANNOUNCE_BATCH_LIMIT = 2;
+/**
+ * Seconds of watching before the first rare sight can come. Never on arrival: a sight is for
+ * whoever stays, not a welcome. It is also longer than any browser test runs, so none of them
+ * ever has one come by chance into what it is measuring.
+ */
+const FIRST_SIGHT_AFTER = 60;
+
 /** A gap larger than this is treated as an absence and credited through the offline path. */
 const OFFLINE_THRESHOLD = 2;
+
+/** "second", "third", … for the line a sight you have seen before gets. */
+function ordinal(n: number): string {
+  const words = ['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'eleventh', 'twelfth'];
+  const word = words[n];
+  if (word) return word;
+  const tens = n % 100;
+  const suffix = tens >= 11 && tens <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][n % 10] ?? 'th');
+  return `${n}${suffix}`;
+}
 
 export interface UpgradeView {
   id: UpgradeId;
@@ -251,6 +269,16 @@ export interface AchievementRowView {
   unlocked: boolean;
 }
 
+/** A rare sight in the Journal: what it is, and whether and when you have seen one. */
+export interface SightView {
+  kind: SightKind;
+  name: string;
+  about: string;
+  seen: boolean;
+  /** "Once · 5 Dec 2026", "3 times · first 5 Dec 2026", or empty. */
+  when: string;
+}
+
 export interface StageRowView {
   id: string;
   name: string;
@@ -343,6 +371,9 @@ export interface View {
   achievementCount: number;
   achievementMultiplier: string;
 
+  /** The rare sights, seen or not yet. */
+  sights: SightView[];
+
   autoBuyReserve: number;
   autoBuyersUnlocked: number;
 
@@ -433,6 +464,7 @@ function emptyView(): View {
     achievementsUnlocked: 0,
     achievementCount: ACHIEVEMENTS.length,
     achievementMultiplier: 'x1.00',
+    sights: [],
     autoBuyReserve: 0,
     autoBuyersUnlocked: 0,
     spawnRate: '0',
@@ -503,6 +535,13 @@ function createGame() {
   let momentTimer = 0;
   /** How many unlocked achievements have already been announced. */
   let achievementsAnnounced = 0;
+  /** Seconds of watching since the page was opened, and since the last rare sight began. */
+  let watched = 0;
+  let sinceSight = Infinity;
+  /** A sight asked for by the address, `?sight=comet`, for the browser tests to watch. */
+  let askedSight: SightKind | null = null;
+  /** The Journal's sights, kept until a record changes: they carry dates, which are not free. */
+  let sightsCache: { key: string; views: SightView[] } = { key: '', views: [] };
 
   // ---------------------------------------------------------------- loading and saving
 
@@ -1019,6 +1058,7 @@ function createGame() {
     }));
     view.achievementsUnlocked = state.achievements.length;
     view.achievementMultiplier = `x${multiplierFor(state.achievements.length).toFixed(2)}`;
+    view.sights = sightViews();
     view.autoBuyReserve = state.settings.autoBuyReserve;
     view.autoBuyersUnlocked = currentsOpen(state);
 
@@ -1153,6 +1193,71 @@ function createGame() {
     field.setCloud(state.cloud ? { seed: state.cloud.seed, hue: state.cloud.hue } : null);
   }
 
+  // ---------------------------------------------------------------- rare sights
+
+  /**
+   * Now and then, while somebody is watching, something passes through.
+   *
+   * Only while the page is in front of someone, with a field to show it in, and never over a
+   * moment: a promotion, a star let go, or one arriving has the screen to itself. Each kind
+   * that can happen now has its own slow chance per second of watching, and after one has come
+   * nothing else can for a few minutes. Time away is not watching, so nothing is ever owed.
+   */
+  function watchSights(dt: number): void {
+    if (!field || document.visibilityState !== 'visible') return;
+    if (pending || view.moment !== '' || state.playTime < releasingUntil) return;
+    watched += dt;
+    sinceSight += dt;
+    if (askedSight !== null && watched >= 1) {
+      const kind = askedSight;
+      askedSight = null;
+      startSight(kind);
+      return;
+    }
+    if (watched < FIRST_SIGHT_AFTER || sinceSight < SIGHT_GAP) return;
+    for (const kind of possibleSights(state, state.settings.reducedMotion)) {
+      if (Math.random() < chanceIn(kind, dt)) {
+        startSight(kind);
+        return;
+      }
+    }
+  }
+
+  function startSight(kind: SightKind): void {
+    // One the field cannot show now never happened, and costs nothing.
+    if (field?.sight(kind, Math.floor(Math.random() * 2 ** 31))) sinceSight = 0;
+  }
+
+  /** The field says a sight has been on screen long enough to have been seen. */
+  function sightSeen(kind: SightKind): void {
+    recordSight(state, kind, Date.now());
+    const count = state.sights[kind]?.count ?? 1;
+    const def = SIGHTS[kind];
+    announce('Now and then', def.name, count === 1 ? def.about : `The ${ordinal(count)} you have seen.`);
+    ambience?.glint();
+    view.sights = sightViews();
+    // Written down at once, as anything kept for a lifetime is.
+    save();
+  }
+
+  function sightViews(): SightView[] {
+    const key = SIGHT_LIST.map((def) => `${state.sights[def.kind]?.count ?? 0}@${state.sights[def.kind]?.first ?? 0}`).join('|');
+    if (key === sightsCache.key) return sightsCache.views;
+    const date = (ms: number) => new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+    const views = SIGHT_LIST.map((def) => {
+      const record = state.sights[def.kind];
+      return {
+        kind: def.kind,
+        name: def.name,
+        about: def.about,
+        seen: record !== undefined,
+        when: !record ? '' : record.count === 1 ? `Once · ${date(record.first)}` : `${record.count} times · first ${date(record.first)}`,
+      };
+    });
+    sightsCache = { key, views };
+    return views;
+  }
+
   // ---------------------------------------------------------------- the loop
 
   function step(): void {
@@ -1190,6 +1295,8 @@ function createGame() {
         view.momentPhase = '';
       }
     }
+
+    watchSights(dt);
 
     uiTimer -= dt;
     if (uiTimer <= 0) {
@@ -1232,9 +1339,11 @@ function createGame() {
   async function start(fieldParent: HTMLElement): Promise<void> {
     load();
     refreshView();
+    const asked = new URLSearchParams(location.search).get('sight');
+    askedSight = SIGHT_LIST.find((def) => def.kind === asked)?.kind ?? null;
 
     try {
-      field = await createField(fieldParent, { onArrive: arrived });
+      field = await createField(fieldParent, { onArrive: arrived, onSight: sightSeen });
       refreshScene();
       refreshField();
     } catch (error) {

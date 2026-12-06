@@ -2,6 +2,7 @@ import { D, type Notation, type Num } from './numbers';
 import { UPGRADE_IDS, type UpgradeId } from './upgrades';
 import { STARDUST_IDS, type StardustId, type StarRecord } from './sky';
 import { firstCloud, mix, type Cloud } from './clouds';
+import type { SightLog } from './sights';
 
 export const SAVE_VERSION = 5;
 
@@ -97,6 +98,8 @@ export interface GameState {
   lastSeen: number;
   settings: Settings;
   stats: Stats;
+  /** What rare sights you have seen, and when. A lifetime record: it survives every star. */
+  sights: SightLog;
 }
 
 export function initialState(now = Date.now()): GameState {
@@ -149,6 +152,7 @@ export function initialState(now = Date.now()): GameState {
       longestAway: 0,
       exports: 0,
     },
+    sights: {},
   };
 }
 
@@ -169,5 +173,6 @@ export function cloneState(s: GameState): GameState {
     stardustLevels: { ...s.stardustLevels },
     settings: { ...s.settings },
     stats: { ...s.stats },
+    sights: { ...s.sights },
   };
 }
