@@ -336,6 +336,14 @@ All of the above is built. Where the build differs from the plan, the build won:
   a short version of the same breath, so a late career's quick climb is not a light show.
 - **Rocks are lit by stars, not by a brown dwarf.** A brown dwarf glows, but far too dimly to
   light anything; the first body that lights the field is the one First Light makes.
+- **The bodies turn where you can see them turn.** At four or five minutes a turn — nine and a
+  half for a star — a surface barely moves while you watch, and the bodies read as painted
+  discs. Now a planet, a rock or a brown dwarf turns in about two minutes and a star in three,
+  so their surfaces slide across the middle faster than at the edge. The rest of the roundness
+  is light: a faint, cool fill on every night side, so the dark half is the dark half of a ball;
+  land that catches the light, most of all near the terminator, where it comes in low; and on
+  a star, granules that fade towards a limb that darkens into the glow round it, instead of a
+  lit rim round a flat plate.
 - **The field takes smaller steps near the core.** It moved each particle once a frame, and a
   mote on its last turn round the fifteen-pixel dust core moves further than that in one: it
   stepped clean over the core. Against a fine reference a 60 Hz screen caught three in ten of

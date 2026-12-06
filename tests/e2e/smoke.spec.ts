@@ -693,7 +693,7 @@ test.describe('the game runs', () => {
     await choose('ocean');
     const ocean = await settled();
     await choose('desert');
-    // Measured at about 28 apart.
+    // Measured at about 38 apart.
     await expect
       .poll(warmth, { message: 'a desert is redder than an ocean', timeout: 30_000, intervals: [1000] })
       .toBeGreaterThan(ocean + 15);

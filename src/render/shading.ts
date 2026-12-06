@@ -38,10 +38,14 @@ const ROCK_SEED = 4.1;
  * something struck it, which has to make the same turn to put the mark on the right spot.
  */
 export const SPIN = {
-  rock: [0.026, 0.5],
-  world: [0.024, 0.38],
+  // About two minutes a turn, a giant less than a minute and a half: slow enough to be calm and
+  // quick enough to see. A surface sliding faster across the middle than at the edge is the
+  // strongest sign there is that a disc is a ball, and at four or five minutes a turn it was
+  // too slow to see, so the bodies read as painted.
+  rock: [0.05, 0.5],
+  world: [0.05, 0.38],
   gas: [0.075, 0.22],
-  ember: [0.03, 0.2],
+  ember: [0.05, 0.2],
 } as const;
 
 export type StruckKind = keyof typeof SPIN;
@@ -95,6 +99,12 @@ uniform vec4 uScar2;
 uniform vec4 uScar3;
 
 const vec3 LIGHT = normalize(${LIGHT});
+/**
+ * What lights a night side: not the sun but the sky round it, the dust and the moons. Faint
+ * and cool, and enough that the dark half of a body is still the dark half of a ball rather
+ * than a bite out of the sky.
+ */
+const vec3 NIGHT = vec3(0.045, 0.052, 0.075);
 
 
 /** Value noise. Hash from iq: cheap, seamless in 3D, and good enough under an fbm. */
@@ -332,7 +342,7 @@ vec4 shade(vec2 p, float d) {
   float ao = 0.70 + 0.30 * smoothstep(-0.45, 0.50, h);
 
   vec3 albedo = mix(uTint * 0.52, uTint * 1.08 + vec3(0.04), fbm3(b * 9.0));
-  vec3 col = albedo * (diff * ao + 0.030);
+  vec3 col = albedo * (diff * ao + NIGHT * ao);
   col += uFlash * 0.30 * albedo;
 
   // Pulling itself round melts it. The heat shows first along the creases, where the crust is
@@ -385,9 +395,18 @@ vec4 shade(vec2 p, float d) {
   // Ice where it is cold: at the poles, and anywhere high enough to be cold on its own.
   ground = mix(ground, vec3(0.90, 0.94, 1.0), clamp(smoothstep(0.62, 0.88, lat) + high * 0.30, 0.0, 1.0) * 0.8 * (1.0 - 0.75 * uArid));
 
+  // Relief: land rising towards the light catches it, and land falling away is in its own
+  // shade. Strongest near the terminator, where the light comes in low, which is where you see
+  // the shape of a world from orbit. One more look at the height, a step towards the sun.
+  vec3 Lb = M * LIGHT;
+  vec3 Lt = normalize(Lb - dot(Lb, b) * b + vec3(1e-4, 0.0, 0.0));
+  float rise = fbm4((b + Lt * 0.03) * 2.1 + vec3(uSeed)) - land;
+  float graze = 1.0 - smoothstep(0.05, 0.85, abs(ndl));
+  ground *= clamp(1.0 + rise * 11.0 * shelf * (0.3 + 0.7 * graze), 0.7, 1.3);
+
   // Cloud turns slower than the ground under it. That difference is most of what stops a
   // planet reading as painted.
-  float cloud = smoothstep(0.50, 0.70, fbm4(toBody(0.017, 0.38) * n * 2.7 + vec3(uSeed * 2.0))) * (1.0 - 0.7 * uArid);
+  float cloud = smoothstep(0.50, 0.70, fbm4(toBody(0.036, 0.38) * n * 2.7 + vec3(uSeed * 2.0))) * (1.0 - 0.7 * uArid);
   ground = mix(ground, vec3(0.97), cloud * 0.82);
 
   // Water is a mirror at a glancing angle. Land is not, and cloud is in the way.
@@ -397,7 +416,7 @@ vec4 shade(vec2 p, float d) {
   float diff = pow(clamp((ndl + 0.07) / 1.07, 0.0, 1.0), 0.9);
   float limb = mix(1.0, pow(mu, 0.35), 0.40);
 
-  vec3 col = ground * (diff * limb + 0.028) + vec3(spec) * smoothstep(-0.1, 0.3, ndl);
+  vec3 col = ground * (diff * limb + NIGHT * 0.8) + vec3(spec) * smoothstep(-0.1, 0.3, ndl);
   // The rim is the atmosphere seen edge on, so it is thickest and brightest at the limb.
   col += sky * pow(1.0 - mu, 3.4) * (0.22 + clamp(ndl + 0.3, 0.0, 1.0)) * 0.95;
   col += uFlash * 0.30 * ground;
@@ -476,7 +495,7 @@ vec4 shade(vec2 p, float d) {
   float sd = distance(vec3(b.x, b.y * 2.4, b.z), vec3(spot.x, spot.y * 2.4, spot.z));
   albedo = mix(albedo, uTint * 1.45 + vec3(0.11, 0.04, 0.0), smoothstep(0.60, 0.14, sd) * 0.75);
 
-  vec3 col = stains(albedo * (diff * limb + 0.045), b);
+  vec3 col = stains(albedo * (diff * limb + NIGHT), b);
 
   // The rings' shadow: follow the light from this point of the cloud tops to the ring plane,
   // and see how much ring is in the way. On Saturn it is the dark band you see before you have
@@ -595,7 +614,9 @@ vec4 shade(vec2 p, float d) {
   // prominences get a single octave, and the falloff is steep enough to fit a smaller quad.
   float fan = fbm2(vec3(cos(ang) * 2.6, sin(ang) * 2.6, uTime * 0.012 + uSeed));
   float corona = exp(-t * mix(9.0, 3.2, fan)) * 0.34;
-  float chromo = exp(-t * 26.0) * 0.40;
+  // The chromosphere is a thin skin, faint in white light. Drawn bright, it put a lit rim round
+  // a limb that should be the darkest part of the disc, and the star read as a flat plate.
+  float chromo = exp(-t * 26.0) * 0.20;
 
   // Prominences: loops of cooler gas held up off the surface by the magnetic field, which
   // is why they cluster in a few places round the limb instead of ringing it evenly.
@@ -614,7 +635,9 @@ vec4 shade(vec2 p, float d) {
   if (cov <= 0.0) return vec4(outer, outerA);
 
   vec3 n = sphereNormal(p, min(d, 1.0));
-  vec3 b = toBody(0.011, 0.22) * n;
+  // About three minutes a turn, so the spots are carried across the face while you watch and
+  // foreshorten as they near the limb.
+  vec3 b = toBody(0.035, 0.22) * n;
   float mu = max(n.z, 1e-3);
 
   // Granulation. Two scales, drifting in different directions, so the surface is never
@@ -637,7 +660,10 @@ vec4 shade(vec2 p, float d) {
   // red dwarf. Faded towards their mean rather than to nothing, so the disc keeps its weight.
   float cool = 1.0 - heat;
   float grain = mix(g, 0.5, heat * 0.85);
-  float bright = limb * (0.76 + grain * 0.44) * (1.0 - spotField(b) * 0.72 * cool * cool) + faculae * cool;
+  // And the granules fade out towards the limb, where you look across them at a grazing angle
+  // through more gas: textured in the middle and smooth at the edge, as a ball is.
+  float texture = smoothstep(0.04, 0.6, mu);
+  float bright = limb * mix(0.94, 0.76 + grain * 0.44, texture) * (1.0 - spotField(b) * 0.72 * cool * cool) + faculae * cool;
 
   // A star's colour is its temperature, and the limb is genuinely cooler than the centre --
   // you are looking at shallower, cooler gas. So the ramp runs from ember red at the edge
