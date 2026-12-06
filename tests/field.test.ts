@@ -105,3 +105,128 @@ describe('every stage declares a whole field', () => {
     }
   });
 });
+
+describe('the field moves the same at any frame rate', () => {
+  /** Mulberry32, so every run of a test spawns the same particles. */
+  function seeded(seed: number): () => number {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  /** The Dust stage's field: a fifteen-pixel core, and motes that spiral in slowly. */
+  function dust(): { geo: FieldGeometry; tuning: typeof DEFAULT_TUNING } {
+    const look = STAGES[0]!.look;
+    const coreRadius = 14 + 50 * look.scale;
+    return {
+      geo: { centreX: 0, centreY: 0, viewRadius: 760, spawnRadius: 760 * look.width, coreRadius },
+      tuning: { ...DEFAULT_TUNING, lifetime: look.lifetime, captureTangential: look.orbit, captureDrag: look.drag },
+    };
+  }
+
+  /** How many of the same few hundred captured motes reach the core, stepped at a frame rate. */
+  function landed(fps: number): number {
+    const { geo, tuning } = dust();
+    const pool = new ParticlePool(400);
+    const random = Math.random;
+    Math.random = seeded(99);
+    try {
+      for (let i = 0; i < 400; i++) pool.spawn(geo, tuning, true);
+    } finally {
+      Math.random = random;
+    }
+    let caught = 0;
+    for (let t = 0; t < 40 && pool.liveCount > 0; t += 1 / fps) {
+      pool.update(1 / fps, geo, tuning);
+      caught += pool.drainAbsorbed();
+    }
+    return caught;
+  }
+
+  it('catches as many motes at Dust on a slow screen as on a fast one', () => {
+    // A mote on its last turn round the dust core moves further in a frame than the core is
+    // wide. Stepped once a frame, a 60 Hz screen caught a third of what a 144 Hz one did and a
+    // 30 Hz one almost none.
+    const fast = landed(144);
+    expect(fast).toBeGreaterThan(80);
+    for (const fps of [60, 30, 20]) expect(landed(fps)).toBeGreaterThan(fast * 0.88);
+  });
+
+  it('does not let anything step clean over the core', () => {
+    const { geo, tuning } = dust();
+    const pool = new ParticlePool(1);
+    pool.spawn(geo, tuning, false);
+    // Aimed straight through the middle, fast enough to cross it within one slow frame.
+    pool.x[0] = 200;
+    pool.y[0] = 0;
+    pool.vx[0] = -20000;
+    pool.vy[0] = 0;
+    pool.update(1 / 20, geo, tuning);
+    expect(pool.drainAbsorbed()).toBe(1);
+    expect(pool.liveCount).toBe(0);
+  });
+
+  it('keeps a close flyby on its orbit through a slow frame rate', () => {
+    const { geo, tuning } = dust();
+    const gm = tuning.gravity;
+    const pool = new ParticlePool(1);
+    pool.spawn(geo, tuning, false);
+    // From 600 pixels out, slow and aimed in: it swings round about 80 pixels from the centre.
+    const r = 600;
+    const orbital = Math.sqrt(gm / r);
+    pool.x[0] = r;
+    pool.y[0] = 0;
+    pool.vx[0] = -0.4 * orbital;
+    pool.vy[0] = 0.5 * orbital;
+    pool.ttl[0] = 60;
+    const energy = (): number => (pool.vx[0]! ** 2 + pool.vy[0]! ** 2) / 2 - gm / Math.hypot(pool.x[0]!, pool.y[0]!);
+    const start = energy();
+    let closest = Infinity;
+    for (let t = 0; t < 8; t += 1 / 20) {
+      pool.update(1 / 20, geo, tuning);
+      closest = Math.min(closest, Math.hypot(pool.x[0]!, pool.y[0]!));
+    }
+    expect(pool.liveCount).toBe(1);
+    expect(closest).toBeLessThan(120);
+    expect(Math.abs((energy() - start) / start)).toBeLessThan(0.002);
+  });
+});
+
+describe('a passing mass pulls the dust', () => {
+  function field(): { pool: ParticlePool; place: (x: number, y: number) => number } {
+    const pool = new ParticlePool(8);
+    const geo = geometry(1);
+    return {
+      pool,
+      place(x: number, y: number): number {
+        // The pool hands out whichever slot is free; the new one is the one that was not live.
+        const before = [...pool.active];
+        pool.spawn(geo, DEFAULT_TUNING, false);
+        const i = [...pool.active].findIndex((live, k) => live === 1 && before[k] === 0);
+        pool.x[i] = x;
+        pool.y[i] = y;
+        pool.vx[i] = 0;
+        pool.vy[i] = 0;
+        return i;
+      },
+    };
+  }
+
+  it('draws what is within reach towards it, catches what comes too close, and leaves the rest', () => {
+    const { pool, place } = field();
+    const near = place(100, 0);
+    const far = place(400, 0);
+    const touching = place(4, 3);
+    const caught = pool.pull(0, 0, 1e6, 200, 8, 0.05);
+    expect(caught).toBe(1);
+    expect(pool.active[touching]).toBe(0);
+    expect(pool.vx[near]).toBeLessThan(0);
+    expect(pool.vy[near]).toBeCloseTo(0, 9);
+    expect(pool.vx[far]).toBe(0);
+  });
+});

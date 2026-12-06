@@ -50,7 +50,16 @@ export interface BodyState {
   /** Gas: the shadow its rings cast on it, 0..1, and how squashed their plane is on screen. */
   ringShade?: number;
   ringSquash?: number;
+  /**
+   * Rock, world, gas and ember: up to four impacts, four numbers each — where on the body it
+   * struck, as a body-space direction, and how many seconds ago. A negative age is none.
+   */
+  scars?: Float32Array;
 }
+
+/** No impacts: every age negative. */
+const NO_SCARS = new Float32Array([0, 0, 1, -1, 0, 0, 1, -1, 0, 0, 1, -1, 0, 0, 1, -1]);
+const SCAR_UNIFORMS = ['uScar0', 'uScar1', 'uScar2', 'uScar3'] as const;
 
 export interface Bodies {
   /** Add this to the stage where the core belongs. */
@@ -127,6 +136,10 @@ export function quadMesh(
     uArid: { value: 0, type: 'f32' },
     uRingShade: { value: 0, type: 'f32' },
     uRingSquash: { value: 1, type: 'f32' },
+    uScar0: { value: new Float32Array([0, 0, 1, -1]), type: 'vec4<f32>' },
+    uScar1: { value: new Float32Array([0, 0, 1, -1]), type: 'vec4<f32>' },
+    uScar2: { value: new Float32Array([0, 0, 1, -1]), type: 'vec4<f32>' },
+    uScar3: { value: new Float32Array([0, 0, 1, -1]), type: 'vec4<f32>' },
     ...extra,
   } as ConstructorParameters<typeof UniformGroup>[0]);
 
@@ -219,6 +232,8 @@ export function createBodies(renderer: Renderer): Bodies | null {
       u.uArid = state.arid ?? 0;
       u.uRingShade = state.ringShade ?? 0;
       u.uRingSquash = state.ringSquash ?? 1;
+      const scars = state.scars ?? NO_SCARS;
+      SCAR_UNIFORMS.forEach((name, i) => (u[name] as Float32Array).set(scars.subarray(i * 4, i * 4 + 4)));
     },
 
     end(): void {

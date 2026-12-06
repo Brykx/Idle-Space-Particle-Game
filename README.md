@@ -30,9 +30,11 @@ touches the economy, and every star in your sky is listed with what it was.
 swallowing instead of being a bigger ball.
 
 **Now and then, something passes through** — a meteor stream, a comet swinging round the
-body, a flare off a star's limb, a nova in the sky behind. Only while someone is watching,
-about once in ten minutes of it, and never made up for afterwards; nothing to click, and the
-Journal remembers what you have seen.
+body, a planet with no star of its own drifting past and pulling the dust after it, something
+striking the body hard enough to scar it, a flare off a star's limb, a nova in the sky behind.
+Only while someone is watching, about once in ten minutes of it, and never made up for
+afterwards; nothing to click, and the Journal remembers what you have seen. Two more are once
+in a long while, and the Journal does not name them until they have come.
 
 **Promotions are moments.** The field holds its breath, and the new body arrives with its
 name and a bell. Where the physics is the event, you see it: the asteroid pulls itself round,

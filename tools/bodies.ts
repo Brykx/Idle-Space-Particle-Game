@@ -29,8 +29,9 @@ import { STAGES, type Stage } from '../src/sim/stages';
  *   &world=desert        the planet's fork (or ocean)
  *   &ladder=9            where the view stands, as a point on the ladder (default: the stage's)
  *   &spawn=150           how fast things fall in; late in a real run it is much faster than 30
- *   &sight=comet         a rare sight, after two seconds (or meteors, flare, nova); &at= as above,
- *                        and &seed= draws a different one
+ *   &sight=comet         a rare sight, after two seconds (or meteors, flare, nova, wanderer,
+ *                        impact, and the rarest: swallowed, at a star, and merger); &at= as
+ *                        above, and &seed= draws a different one
  */
 
 const parent = document.getElementById('field') as HTMLElement;
@@ -157,10 +158,12 @@ if (promoteTo) {
 }
 
 const sight = params.get('sight');
-if (sight === 'comet' || sight === 'meteors' || sight === 'flare' || sight === 'nova') {
+const SIGHT_KINDS = ['comet', 'meteors', 'flare', 'nova', 'wanderer', 'impact', 'swallowed', 'merger'] as const;
+if (SIGHT_KINDS.some((kind) => kind === sight)) {
   setTimeout(() => {
     // For scripted screenshots: when the sight began, in page time.
     (window as unknown as { sightStart?: number }).sightStart = performance.now();
-    if (!field.sight(sight, Number(params.get('seed') ?? 7))) label.textContent = `${label.textContent}  ·  no ${sight} here`;
+    const kind = sight as (typeof SIGHT_KINDS)[number];
+    if (!field.sight(kind, Number(params.get('seed') ?? 7))) label.textContent = `${label.textContent}  ·  no ${kind} here`;
   }, Number(params.get('at') ?? 2) * 1000);
 }

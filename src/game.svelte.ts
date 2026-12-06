@@ -1246,10 +1246,12 @@ function createGame() {
     const date = (ms: number) => new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
     const views = SIGHT_LIST.map((def) => {
       const record = state.sights[def.kind];
+      // The rarest are a surprise: named once they have come, and not before.
+      const secret = def.tier === 'rarest' && !record;
       return {
         kind: def.kind,
-        name: def.name,
-        about: def.about,
+        name: secret ? 'Something rarer' : def.name,
+        about: secret ? '' : def.about,
         seen: record !== undefined,
         when: !record ? '' : record.count === 1 ? `Once · ${date(record.first)}` : `${record.count} times · first ${date(record.first)}`,
       };

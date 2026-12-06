@@ -804,7 +804,7 @@ test.describe('now and then', () => {
 
     await openSheet(page, 'Journal');
     const seen = page.getByTestId('seen');
-    await expect(seen.locator('li')).toHaveCount(4);
+    await expect(seen.locator('li')).toHaveCount(8);
     await expect(seen.locator('li.seen')).toHaveCount(1);
     await expect(seen.locator('li.seen .name')).toHaveText('A meteor stream');
     await expect(seen.locator('li.seen .when')).toContainText('Once');
@@ -835,6 +835,36 @@ test.describe('now and then', () => {
     await expect(page.locator('.stage-name')).toHaveText('Red Dwarf');
     await expect(page.locator('.whisper .title')).toHaveText('A flare', { timeout: 30_000 });
     expect(errors, 'nothing thrown while it flared').toEqual([]);
+  });
+
+  test('leaves a planet scarred where something strikes it', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    await seedSave(page, { mass: '1e9', totalMassEver: '1e9' });
+    await page.goto('/?sight=impact');
+    await expect(page.locator('.stage-name')).toHaveText('Planet');
+    // Named when it strikes, a couple of seconds after it comes into view.
+    await expect(page.locator('.whisper .title')).toHaveText('An impact', { timeout: 30_000 });
+    expect(errors, 'nothing thrown while it struck').toEqual([]);
+  });
+
+  test('keeps the rarest unnamed in the Journal until one has come', async ({ page }) => {
+    await seedSave(page, { mass: '1e9', totalMassEver: '1e9' });
+    await page.goto('/');
+    await openSheet(page, 'Journal');
+    const seen = page.getByTestId('seen');
+    await expect(seen.locator('li')).toHaveCount(8);
+    await expect(seen.locator('li', { hasText: 'Something rarer' })).toHaveCount(2);
+    await expect(seen).not.toContainText('Two stars, becoming one');
+
+    // Two stars merging, far off: the sky's own, so it can come whatever is in the middle.
+    const second = await page.context().newPage();
+    await second.goto('/?sight=merger');
+    await expect(second.locator('.whisper .title')).toHaveText('Two stars, becoming one', { timeout: 30_000 });
+    await openSheet(second, 'Journal');
+    await expect(second.getByTestId('seen').locator('li.seen .name')).toHaveText('Two stars, becoming one');
+    await expect(second.getByTestId('seen').locator('li', { hasText: 'Something rarer' })).toHaveCount(1);
+    await second.close();
   });
 
   test('with reduced motion, only the sky has anything to show', async ({ page }) => {

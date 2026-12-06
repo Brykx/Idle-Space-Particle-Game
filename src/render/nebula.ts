@@ -326,3 +326,49 @@ export function makeStreak(): Texture {
   ctx.putImageData(image, 0, 0);
   return Texture.from(canvas);
 }
+
+/** The radius of an echo's arcs in its texture, in pixels. */
+export const ECHO_RADIUS = 110;
+
+/**
+ * A light echo: a flash's light reaching the dust round it a shell at a time, seen as broken,
+ * wispy arcs rather than a ring, with fainter wisps inside. No fill: the dust between is dark.
+ */
+export function makeEcho(seed = 31): Texture {
+  const canvas = document.createElement('canvas');
+  canvas.width = SIZE;
+  canvas.height = SIZE;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return Texture.WHITE;
+
+  const image = ctx.createImageData(SIZE, SIZE);
+  const n = noise2(seed);
+  const m = noise2(seed + 17);
+  const noise = ditherer(seed);
+  const edge = ECHO_RADIUS / (SIZE / 2);
+  for (let y = 0; y < SIZE; y++) {
+    for (let x = 0; x < SIZE; x++) {
+      const u = ((x + 0.5) / SIZE - 0.5) * 2;
+      const v = ((y + 0.5) / SIZE - 0.5) * 2;
+      const r = Math.hypot(u, v);
+      const angle = Math.atan2(v, u);
+      // Noise round the ring, sampled on a circle so it has no seam.
+      const cx = Math.cos(angle) * 2.4;
+      const cy = Math.sin(angle) * 2.4;
+      const width = 0.035 + 0.05 * fbm(m, cx + 7, cy + 2, 3);
+      const ring = Math.exp(-Math.pow((r - edge + 0.04 * (fbm(n, cx + 1, cy + 9, 3) - 0.5)) / width, 2));
+      const arcs = Math.max(0, Math.min(1, (fbm(n, cx * 1.3 + 3, cy * 1.3 + 5, 4) - 0.32) / 0.3));
+      const wisps =
+        0.3 * Math.exp(-Math.pow((r - edge * 0.78) / 0.1, 2)) * Math.max(0, fbm(m, cx * 2 + r * 4, cy * 2, 4) - 0.45) * 3;
+      const window = Math.max(0, Math.min(1, (1 - r) / 0.06));
+      const a = (ring * arcs + wisps) * window;
+      const at = (y * SIZE + x) * 4;
+      image.data[at] = 255;
+      image.data[at + 1] = 255;
+      image.data[at + 2] = 255;
+      image.data[at + 3] = a <= 0 ? 0 : Math.max(0, Math.min(255, Math.round(Math.min(1, a) * 255 + noise())));
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  return Texture.from(canvas);
+}

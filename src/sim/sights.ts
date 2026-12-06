@@ -4,18 +4,23 @@ import type { GameState } from './state';
 /**
  * Rare sights: things that pass through by themselves, now and then, for whoever is watching.
  *
- * A meteor stream crossing the field, a comet swinging round the body and away, a flare thrown
- * off a star's limb, a nova brightening for a while in the sky behind. Nothing to click and
- * nothing to collect them for: they do not touch the economy, they happen only while the page
- * is in front of someone, and they are never made up for afterwards. Being present is meant to
- * be pleasant and never required, and this is the pleasant half of that sentence: something
- * the person who was looking saw, and the Journal remembers they saw it.
+ * A meteor stream crossing the field, a comet swinging round the body and away, a planet with no
+ * star passing through, something striking the body hard enough to scar it, a flare thrown off
+ * a star's limb, a nova brightening for a while in the sky behind. Nothing to click and nothing
+ * to collect them for: they do not touch the economy, they happen only while the page is in
+ * front of someone, and they are never made up for afterwards. Being present is meant to be
+ * pleasant and never required, and this is the pleasant half of that sentence: something the
+ * person who was looking saw, and the Journal remembers they saw it.
  *
- * They are rare on purpose. All four together come about once every ten minutes of watching,
- * and never two within a few minutes of each other.
+ * They are rare on purpose. The ordinary ones together come about once every ten minutes of
+ * watching, and never two within a few minutes of each other. Two more are once in a long
+ * while, ten hours of watching or so, and the Journal does not name them until they have come.
  */
 
-export type SightKind = 'meteors' | 'comet' | 'flare' | 'nova';
+export type SightKind = 'meteors' | 'comet' | 'wanderer' | 'impact' | 'flare' | 'nova' | 'swallowed' | 'merger';
+
+/** Rare, or once in a long while: the second kind are not named in the Journal until seen. */
+export type SightTier = 'rare' | 'rarest';
 
 export interface SightDef {
   kind: SightKind;
@@ -27,6 +32,7 @@ export interface SightDef {
   every: number;
   /** Whether it is motion. Reduced motion leaves these out. */
   moves: boolean;
+  tier: SightTier;
 }
 
 export const SIGHT_LIST: readonly SightDef[] = [
@@ -36,6 +42,7 @@ export const SIGHT_LIST: readonly SightDef[] = [
     about: 'Grit from a comet that broke up long ago, crossing the field all at once.',
     every: 1200,
     moves: true,
+    tier: 'rare',
   },
   {
     kind: 'comet',
@@ -43,6 +50,23 @@ export const SIGHT_LIST: readonly SightDef[] = [
     about: 'Ice from the edge of the cloud, falling round the body once and away again.',
     every: 2400,
     moves: true,
+    tier: 'rare',
+  },
+  {
+    kind: 'wanderer',
+    name: 'A wanderer',
+    about: 'A planet with no star of its own, passing through and pulling the dust after it.',
+    every: 3000,
+    moves: true,
+    tier: 'rare',
+  },
+  {
+    kind: 'impact',
+    name: 'An impact',
+    about: 'Something big enough to leave a mark, striking the surface. The scar takes a while to fade.',
+    every: 2400,
+    moves: true,
+    tier: 'rare',
   },
   {
     kind: 'flare',
@@ -50,6 +74,7 @@ export const SIGHT_LIST: readonly SightDef[] = [
     about: "A loop of the star's own gas, thrown off its limb.",
     every: 1800,
     moves: true,
+    tier: 'rare',
   },
   {
     kind: 'nova',
@@ -57,8 +82,28 @@ export const SIGHT_LIST: readonly SightDef[] = [
     about: "Somebody else's star, flaring for a while a long way off.",
     every: 3600,
     moves: false,
+    tier: 'rare',
+  },
+  {
+    kind: 'swallowed',
+    name: 'A wanderer, swallowed',
+    about: 'A planet with no star of its own that came too close to yours, and fell in.',
+    every: 36000,
+    moves: true,
+    tier: 'rarest',
+  },
+  {
+    kind: 'merger',
+    name: 'Two stars, becoming one',
+    about: 'Far off, a pair of stars spiralling together, and their light spreading through the dust around them.',
+    every: 36000,
+    moves: false,
+    tier: 'rarest',
   },
 ];
+
+/** The bodies with a surface to strike: rock, a world, and the cloud decks of a giant or a brown dwarf. */
+const STRUCK: ReadonlySet<string> = new Set(['rock', 'world', 'gas', 'ember']);
 
 export const SIGHTS: Record<SightKind, SightDef> = Object.fromEntries(SIGHT_LIST.map((d) => [d.kind, d])) as Record<
   SightKind,
@@ -83,10 +128,12 @@ export function possibleSights(s: GameState, reducedMotion: boolean): SightKind[
   return SIGHT_LIST.filter((def) => {
     if (reducedMotion && def.moves) return false;
     // The sky is always there, even between stars.
-    if (def.kind === 'nova') return true;
-    // Only a star has a limb to throw gas from.
-    if (def.kind === 'flare') return body === 'star';
-    // A comet needs something to swing round, and a stream something to cross in front of.
+    if (def.kind === 'nova' || def.kind === 'merger') return true;
+    // Only a star has a limb to throw gas from, or the pull to swallow a planet whole.
+    if (def.kind === 'flare' || def.kind === 'swallowed') return body === 'star';
+    // Something to strike, with a surface to scar.
+    if (def.kind === 'impact') return body !== null && STRUCK.has(body);
+    // A comet or a wanderer needs something to swing round, and a stream something to cross.
     return body !== null;
   }).map((def) => def.kind);
 }

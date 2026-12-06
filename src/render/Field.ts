@@ -15,6 +15,7 @@ import { createRelease, type ReleaseSpec } from './release';
 import {
   hueColour,
   makeArc,
+  makeEcho,
   makeGlare,
   makeNebula,
   makeRing,
@@ -268,7 +269,7 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
   const glow = textures.glow;
 
   // --- scene graph -------------------------------------------------------------------
-  const sky = createSky({ star: textures.particles.star, glow, ring: makeRing(0.03) });
+  const sky = createSky({ star: textures.particles.star, glow, ring: makeRing(0.03), echo: makeEcho() });
   const release = createRelease({ glow, star: textures.particles.star, shell: makeShell() });
 
   /** The cloud this run condenses from. Behind the field, in front of the sky. */
@@ -370,7 +371,11 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
   const system = bodies ? createSystem() : null;
 
   /** Comets, meteors and flares: behind the body or in front of it, as they are. */
-  const sights = createSights({ glare, tail: makeTail(), streak: makeStreak(), arc: makeArc() });
+  const sights = createSights(
+    { glare, tail: makeTail(), streak: makeStreak(), arc: makeArc(), ring: makeRing(0.05) },
+    // A wanderer is drawn by the moons' shader, so only where there are shaders.
+    { shaders: bodies !== null },
+  );
 
   app.stage.addChild(sky.view, nebula, field, flood, wave, halo, corePrevious, core);
   if (system) app.stage.addChild(system.back);
@@ -935,7 +940,8 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       const body: Omit<BodyState, 'alpha'> = {
         radius,
         tint: coreTint,
-        flash: warmth * 0.35 + m.bodyGlow,
+        // And a star flaring as it swallows a wanderer.
+        flash: warmth * 0.35 + m.bodyGlow + sights.glow(),
         time: rates.reducedMotion ? 0 : time,
         sea,
         arid,
@@ -946,8 +952,15 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       // Rounded Off is drawn on the rock and the world both: the rock starts to glow while it is
       // still the body and pulls itself round after the turn, and the protoplanet it dissolves
       // into is still glowing, and cools.
-      const shaped = (kind: BodyKind): Partial<BodyState> =>
-        kind === 'rock' ? { round: m.round, heat: m.heat } : kind === 'world' ? { heat: m.heat } : {};
+      // Whatever has struck it lately, on the spots of its surface where it struck.
+      const marked = (kind: BodyKind): Partial<BodyState> => {
+        const scars = sights.scarsOn(kind);
+        return scars ? { scars } : {};
+      };
+      const shaped = (kind: BodyKind): Partial<BodyState> => ({
+        ...(kind === 'rock' ? { round: m.round, heat: m.heat } : kind === 'world' ? { heat: m.heat } : {}),
+        ...marked(kind),
+      });
       // A change of class spreads across the star; at rest it has finished spreading.
       const swept: Partial<BodyState> = m.sweep !== null && shownBody === 'star' ? { sweep: m.sweep, from: sweepFrom } : {};
 
@@ -958,11 +971,17 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
         if (swallowing) {
           const planet = (previousRadius / 64) * 120;
           if ((m.envelope as number) < 1) {
-            bodies.show(previousBody, { ...body, radius: planet, tint: previousTint, alpha: presence }, 0);
+            bodies.show(previousBody, { ...body, ...marked(previousBody), radius: planet, tint: previousTint, alpha: presence }, 0);
           }
           bodies.show(
             shownBody,
-            { ...body, envelope: m.envelope as number, inner: Math.min(1, planet / radius), alpha: presence * m.bodyLevel },
+            {
+              ...body,
+              ...marked(shownBody),
+              envelope: m.envelope as number,
+              inner: Math.min(1, planet / radius),
+              alpha: presence * m.bodyLevel,
+            },
             1,
           );
         } else {
@@ -1037,8 +1056,14 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       dim: m.dim,
       presence,
       star: shownBody === 'star',
+      body: shownBody,
+      bodyTime: rates.reducedMotion ? 0 : time,
+      gm: tuning.gravity,
     };
     sights.frame(fieldDt, sightFrame);
+    // A wanderer's own pull on the dust it passes through.
+    const wake = sights.wake();
+    if (wake) pool.pull(geo.centreX + wake.x, geo.centreY + wake.y, wake.gm, wake.reach, wake.catchRadius, fieldDt);
 
     if (release.running) {
       release.frame(
@@ -1186,6 +1211,7 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     sight(kind: SightKind, seed: number): boolean {
       const seen = (): void => options.onSight?.(kind);
       if (kind === 'nova') return sky.nova(seed, seen);
+      if (kind === 'merger') return sky.merger(seed, seen);
       // The rest are motion, and reduced motion leaves them out.
       if (rates.reducedMotion || !sightFrame) return false;
       return sights.start(kind, sightFrame, seed, seen);
