@@ -54,7 +54,10 @@
 
   function onKey(event: KeyboardEvent): void {
     wake();
-    if (event.key === 'Escape' && sheetOpen) sheetOpen = false;
+    if (event.key !== 'Escape') return;
+    // Escape closes what is nearest: the sheet if it is open, then the system view.
+    if (sheetOpen) sheetOpen = false;
+    else if (view.systemOpen) game.toggleSystem();
   }
 
   onMount(() => {
@@ -75,16 +78,21 @@
   class:still={view.reducedMotion}
   data-moment={view.moment}
   data-phase={view.momentPhase}
+  data-view={view.systemOpen ? 'system' : 'field'}
   style="--accent: {view.accent}"
 >
   <!-- The field is the whole screen. It renders the numbers; it never produces them. Touching
-       it stirs it, which pays nothing, and closes the sheet if one is open. -->
+       it stirs it, which pays nothing. If the sheet is open, a touch closes it and does
+       nothing else: caught on its way down, before the canvas sees it, so that closing the
+       sheet over the system view never also steps back in to the star. -->
   <div
     class="field"
     bind:this={stage}
     aria-hidden="true"
-    onpointerdown={() => {
-      if (sheetOpen) sheetOpen = false;
+    onpointerdowncapture={(event) => {
+      if (!sheetOpen) return;
+      sheetOpen = false;
+      event.stopPropagation();
     }}
   ></div>
 

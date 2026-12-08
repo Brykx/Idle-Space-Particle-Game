@@ -28,6 +28,8 @@ import { Moment, QUIET, signatureFor, type MomentKind } from './moment';
 import { createSystem } from './orbits';
 import { cameraAt } from './camera';
 import { createSights, type SightFrame } from './sights';
+import { createSystemView } from './systemView';
+import type { Planet } from '../sim/planets';
 import type { BodyKind, GrainKind } from '../sim/stages';
 import type { SightKind } from '../sim/sights';
 
@@ -120,6 +122,13 @@ export interface FieldHandle {
    * to — and then it never happened. `onSight` says when one has been seen.
    */
   sight(kind: SightKind, seed: number): boolean;
+  /**
+   * Step back to see the star's planets, or come back in to the field. The planets are the
+   * star's, innermost first; the field keeps running underneath while you are away from it.
+   */
+  setSystem(open: boolean, planets: Planet[]): void;
+  /** Whether this device draws the system view at all: it needs the shader bodies. */
+  readonly hasSystem: boolean;
   destroy(): void;
 }
 
@@ -258,6 +267,8 @@ export interface FieldOptions {
   onArrive?: () => void;
   /** Called when a rare sight has been on screen long enough to have been seen. */
   onSight?: (kind: SightKind) => void;
+  /** Called when the star is touched in the system view: one tap on it brings you back in. */
+  onLeaveSystem?: () => void;
 }
 
 export async function createField(parent: HTMLElement, options: FieldOptions): Promise<FieldHandle> {
@@ -381,6 +392,9 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
   /** Moons and rings: drawn by shader, so only where the bodies are. */
   const system = bodies ? createSystem() : null;
 
+  /** The system view's planets and their orbits: drawn by shader, so only where the bodies are. */
+  const systemView = bodies ? createSystemView({ dot: glow }) : null;
+
   /** Comets, meteors and flares: behind the body or in front of it, as they are. */
   const sights = createSights(
     { glare, tail: makeTail(), streak: makeStreak(), arc: makeArc(), ring: makeRing(0.05) },
@@ -390,10 +404,15 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
 
   app.stage.addChild(sky.view, nebula, field, flood, wave, halo, corePrevious, core);
   if (system) app.stage.addChild(system.back);
-  app.stage.addChild(sights.back, occluder);
+  app.stage.addChild(sights.back);
+  if (systemView) app.stage.addChild(systemView.back);
+  app.stage.addChild(occluder);
   if (bodies) app.stage.addChild(bodies.view);
   if (system) app.stage.addChild(system.front);
+  if (systemView) app.stage.addChild(systemView.front);
   app.stage.addChild(sights.front, spark, flare, release.view, fieldFront, effects, sky.overlay);
+  /** What fades away as the view steps back to the system: everything but the star and sky. */
+  const fieldLayers = [field, fieldFront, effects, sights.back, sights.front, ...(system ? [system.back, system.front] : [])];
 
   // --- state -------------------------------------------------------------------------
   const tuning = { ...DEFAULT_TUNING };
@@ -507,6 +526,15 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
   /** The field as the last frame left it, for a sight starting between frames. */
   let sightFrame: SightFrame | null = null;
 
+  /** Whether the view has stepped back to the system, and how far it has got: 0 in the field. */
+  let systemOpen = false;
+  let systemLevel = 0;
+  /** The system view's own clock, which the planets go round by. */
+  let systemTime = 0;
+  let planetsKey = '';
+  /** The star's radius out in the system view, which a tap has to land near to come back. */
+  let systemStarRadius = 12;
+
   /** The promotion happening now, if one is. */
   let moment: Moment | null = null;
   let momentColour = 0xffffff;
@@ -604,6 +632,13 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
   app.stage.eventMode = 'static';
   app.stage.hitArea = app.screen;
   const onTap = (event: { global: { x: number; y: number } }): void => {
+    // There is nothing to stir from out in the system, and the star takes you back in. Its
+    // target is generous: on a phone the star out there is only a few millimetres across.
+    if (systemLevel > 0.5) {
+      const reach = Math.max(32, systemStarRadius * 2.2);
+      if (Math.hypot(event.global.x - geo.centreX, event.global.y - geo.centreY) < reach) options.onLeaveSystem?.();
+      return;
+    }
     stir(event.global.x, event.global.y);
     options.onStir?.();
   };
@@ -734,7 +769,7 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     presence += ((rates.present ? 1 : 0) - presence) * (1 - Math.exp(-0.8 * dt));
     sky.frame(dt, rates.reducedMotion, wallDt);
     nebulaLevel += (nebulaTarget * Math.sqrt(Math.max(0, rates.density)) - nebulaLevel) * (1 - Math.exp(-0.4 * dt));
-    nebula.alpha = nebulaLevel * (1 - m.dim);
+    nebula.alpha = nebulaLevel * (1 - m.dim) * (1 - 0.5 * systemLevel);
     sky.setDim(m.dim);
 
     // A trail is motion, so reduced motion takes it to nothing — one factor, not a branch.
@@ -917,7 +952,25 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     // Core: sized by progress and nothing else. A planet does not change size, so only what
     // shines breathes — a star's very slow, very slight pulse — and nothing reacts to a hit.
     const breath = rates.reducedMotion || !luminous ? 0 : Math.sin(time * 0.6) * 0.012;
-    const coreScale = (geo.coreRadius / 64) * (1 + breath);
+    // Out in the system view the star is a point of light among its planets: the same star,
+    // drawn from much further back. Everything sized from the core shrinks with it.
+    systemLevel = rates.reducedMotion
+      ? systemOpen
+        ? 1
+        : 0
+      : systemLevel + ((systemOpen ? 1 : 0) - systemLevel) * (1 - Math.exp(-1.3 * wallDt));
+    if (!rates.reducedMotion) systemTime += wallDt;
+    const pulled = systemLevel * systemLevel * (3 - 2 * systemLevel);
+    const starInView = Math.min(26, Math.max(12, Math.min(app.screen.width, app.screen.height) * 0.028));
+    systemStarRadius = starInView;
+    const coreScale = lerp((geo.coreRadius / 64) * (1 + breath), starInView / 120, pulled);
+    // And the field fades into the disc it is, while the planets come in. Faded out, it is
+    // not drawn at all: thousands of particles at no alpha still cost what they cost.
+    const inField = 1 - pulled;
+    for (const layer of fieldLayers) {
+      layer.alpha = inField;
+      layer.visible = inField > 0.002;
+    }
 
     // Slightly inside the body's own edge, so the disc never shows as a black rim outside an
     // antialiased silhouette. A mote has no surface to hide behind, and a body mid-crossfade
@@ -1055,6 +1108,19 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
 
     drawMoment(m, frontRadius, squash);
 
+    systemView?.frame({
+      centreX: geo.centreX,
+      centreY: geo.centreY,
+      width: app.screen.width,
+      height: app.screen.height,
+      squash,
+      level: systemLevel,
+      time: systemTime,
+      dt: wallDt,
+      reducedMotion: rates.reducedMotion,
+      starRadius: coreScale * 120,
+    });
+
     sightFrame = {
       centreX: geo.centreX,
       centreY: geo.centreY,
@@ -1164,6 +1230,8 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
   });
 
   return {
+    hasSystem: systemView !== null,
+
     setRates(next: FieldRates): void {
       const budgetChanged = next.budget !== rates.budget;
       const motionChanged = next.reducedMotion !== rates.reducedMotion;
@@ -1232,7 +1300,20 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       return sights.start(kind, sightFrame, seed, seen);
     },
 
+    setSystem(open: boolean, planets: Planet[]): void {
+      systemOpen = open && systemView !== null && planets.length > 0;
+      // A star let go while the view is out has no planets any more, but the ones it had stay
+      // to fade with the view as it comes back in, rather than vanishing before it has.
+      if (planets.length === 0) return;
+      const key = planets.map((p) => `${p.kind}${p.orbit.toFixed(4)}${p.seed.toFixed(3)}`).join('|');
+      if (key !== planetsKey) {
+        planetsKey = key;
+        systemView?.setPlanets(planets);
+      }
+    },
+
     destroy(): void {
+      systemView?.destroy();
       resizeObserver.disconnect();
       app.stage.off('pointertap', onTap);
       app.destroy(true, { children: true });

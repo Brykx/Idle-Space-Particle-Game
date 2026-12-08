@@ -1,6 +1,7 @@
 # The system view: a design note
 
-A design, agreed and not yet built. What was decided is at the end.
+A design, agreed, with its first phase built: the current star's planets, from the caption.
+What was decided is in section 7, and what was built, and where it differs, in section 8.
 
 ## 1. What it is
 
@@ -119,3 +120,43 @@ In phases, each one deployable on its own:
 - **Planets arrive as the star climbs**, rather than all at once, so the long star stages
   have something to look forward to.
 - **At most nine, and a system never loses one of yours.**
+
+## 8. As built: phase 1
+
+The current star's system, from the caption.
+
+- **The rules** are `sim/planets.ts`, pure and tested. A system is worked out from five facts —
+  the cloud's seed, how many moons the run gathered (two, or five if the giant took a family
+  of moons), how many classes the star has climbed past its first, and the two forks — so
+  nothing new is saved. The planets are its moons, close in and rocky; then, one per class
+  climbed, a temperate world (the sister of the world you made, ocean or desert), two giants
+  past a wider gap at the frost line (the first with the rings or moons you chose), and ice
+  giants beyond. At most nine. A planet is drawn from the seed in the order it formed, so a
+  star that climbs keeps every planet it had and adds one further out: the test says so.
+- **The view** is `render/systemView.ts`, layers in the field's own stage rather than a
+  second scene. Stepping back is one motion: the field's rocks, moons and sights fade, the
+  star draws in to a point of light, the planets' orbits come in from beyond the screen's
+  edge and settle, and the view rises as it goes, to look down on the plane more steeply where
+  the screen has the height for it — on a tall phone the system would otherwise be a thin band
+  of crowded ellipses. Orbits are laid out on a log scale, so the inner planets clear the
+  star's glow and the outer ones fit; a young system sits further in, with room for what is
+  to come.
+- **The planets** use the field's shaders — rock, a world with its oceans or deserts, banded
+  giants, rings — each lit from the star, so a planet on the far side is full and one on the
+  near side a crescent, and each passes in front of the star or behind it. A planet that forms
+  while you watch comes up out of nothing over a few seconds, and if it lies beyond the rest
+  they draw in to make room for it.
+- **Getting there and back:** "Its planets" in the caption, from First Light on; "Back to the
+  star", a tap on the star itself, or Escape to come back in.
+- **While you are out there** the economy runs as ever and moments still happen: the bell,
+  the line saying what you are now, the star changing class in the middle of its system, and
+  the new planet forming at the turn. What does not happen is a rare sight, which would happen
+  in the field where nobody was looking; the chance waits until you are back. A tap anywhere
+  but the star does nothing, since there is nothing out there to stir.
+- **Not built yet:** "Visit" in the Sky sheet (phase 2); the condensing ring of dust, the
+  whisper and the chime at a new planet, and the giant impact (phase 3); and the continuous
+  pull-back, which the crossfade stands in for (phase 4).
+
+The gallery shows it: `bodies.html?stage=yellowDwarf&view=system` steps back after a second
+and a half; add `&climbed=6` for a full system, `&giant=moons` or `&world=desert` for the
+forks, and `&form=4` to watch one more planet form four seconds later.

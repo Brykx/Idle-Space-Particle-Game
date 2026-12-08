@@ -899,6 +899,65 @@ test.describe('now and then', () => {
   });
 });
 
+test.describe('its planets', () => {
+  const CLOUD = { seed: 3, name: 'Ember Reach', ceiling: 'yellowDwarf', pace: 1, trait: 'quiet', hue: 18 };
+
+  test('are not there to visit before First Light', async ({ page }) => {
+    await seedSave(page, { version: 5, mass: '1e13', totalMassEver: '1e13', rebasedStage: 8, stageSeen: 8, cloud: CLOUD });
+    await page.goto('/');
+    await expect(page.locator('.stage-name')).toHaveText('Brown Dwarf');
+    await expect(page.locator('canvas')).toBeVisible();
+    await expect(page.getByTestId('system-toggle')).toHaveCount(0);
+  });
+
+  test('the view steps back from a star to its planets, and in again', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    await seedSave(page, { version: 5, mass: '1e18', totalMassEver: '1e18', rebasedStage: 10, stageSeen: 10, cloud: CLOUD });
+    await page.goto('/');
+    await expect(page.locator('.stage-name')).toHaveText('Orange Dwarf');
+    const app = page.locator('main.app');
+    const toggle = page.getByTestId('system-toggle');
+    await expect(toggle).toHaveText('Its planets');
+    await expect(app).toHaveAttribute('data-view', 'field');
+
+    // Just off the middle, inside the star in the field and dark sky between it and its first
+    // planet once the view has stepped back and the star is a point of light.
+    const box = (await page.locator('canvas').boundingBox()) as Box;
+    const nearStar = { x: box.x + box.width / 2 + 34, y: box.y + box.height / 2 - 10, width: 20, height: 20 };
+    const near = async () => (await luminance(page, nearStar)).mean;
+    await expect.poll(near, { timeout: 15_000 }).toBeGreaterThan(80);
+
+    await toggle.click();
+    await expect(app).toHaveAttribute('data-view', 'system');
+    await expect(toggle).toHaveText('Back to the star');
+    await expect.poll(near, { timeout: 20_000 }).toBeLessThan(40);
+
+    // A tap that closes the sheet does only that, even on the star.
+    await openSheet(page);
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(page.getByTestId('sheet')).toBeHidden();
+    await expect(app).toHaveAttribute('data-view', 'system');
+
+    // Otherwise one tap on the star brings you back in.
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(app).toHaveAttribute('data-view', 'field');
+    await expect(toggle).toHaveText('Its planets');
+    await expect.poll(near, { timeout: 20_000 }).toBeGreaterThan(80);
+
+    // And so does Escape, or the link again.
+    await toggle.click();
+    await expect(app).toHaveAttribute('data-view', 'system');
+    await page.keyboard.press('Escape');
+    await expect(app).toHaveAttribute('data-view', 'field');
+    await toggle.click();
+    await toggle.click();
+    await expect(app).toHaveAttribute('data-view', 'field');
+
+    expect(errors, 'nothing thrown out among the planets').toEqual([]);
+  });
+});
+
 test.describe('the interface recedes', () => {
   test('dims when you stop moving, and comes back when you move', async ({ page }) => {
     await page.goto('/');
