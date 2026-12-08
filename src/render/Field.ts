@@ -159,6 +159,17 @@ const LIGHTS_FIELD: ReadonlySet<BodyKind> = new Set<BodyKind>(['star', 'remnant'
  */
 const MOMENT_STEP_CAP = 1;
 
+/**
+ * The most the field itself advances in one frame, in seconds. It was a twentieth, so that a
+ * slow frame could not throw particles through the core in one step; the pool now steps each
+ * particle by a small part of its own orbit and catches any step that crosses the core, so that
+ * no longer needs the frame to be short. And a twentieth meant that on a renderer drawing a few
+ * frames a second the whole field ran at a fraction of real time: a planet took a minute to
+ * take on its fork, a meteor stream a minute to cross. Now it keeps real time down to four
+ * frames a second, and slows only below that.
+ */
+const FIELD_STEP_CAP = 0.25;
+
 /** How soft the edge of a moving front is, in pixels of the plane. */
 const FRONT_SOFT = 110;
 /** How far either side of a promotion's wave it reaches, and how hard it pulls, per second. */
@@ -647,10 +658,11 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
 
   // --- frame -------------------------------------------------------------------------
   /**
-   * One frame. `dt` is capped hard, so a slow frame cannot teleport anything through the core;
-   * `wallDt` keeps a moment on the game's own clock, which turns it. The game counts at most a
-   * second per frame, so this does too: capped any tighter, a renderer managing a frame or two
-   * a second fell behind the game, which showed the new body before the field had gone dark.
+   * One frame. `dt` is capped at a quarter of a second (`FIELD_STEP_CAP`), so a tab coming back
+   * does not leap; `wallDt` keeps a moment on the game's own clock, which turns it. The game
+   * counts at most a second per frame, so this does too: capped any tighter, a renderer managing
+   * a frame or two a second fell behind the game, which showed the new body before the field
+   * had gone dark.
    */
   function frame(dt: number, wallDt: number): void {
     clock += wallDt;
@@ -1066,8 +1078,10 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     if (wake) pool.pull(geo.centreX + wake.x, geo.centreY + wake.y, wake.gm, wake.reach, wake.catchRadius, fieldDt);
 
     if (release.running) {
+      // On the wall clock, capped, as a moment is: letting a star go takes the same ten seconds
+      // however slowly the frames come, as the game's own timer for it already does.
       release.frame(
-        dt,
+        wallDt,
         { x: geo.centreX, y: geo.centreY },
         Math.min(app.screen.width, app.screen.height) / 2,
         releasingStar === null ? null : sky.screenPositionOf(releasingStar),
@@ -1139,13 +1153,14 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
   }
 
   let lastFrameAt = performance.now();
-  app.ticker.add((ticker) => {
-    // Clamp: a backgrounded tab returns one enormous delta, which would teleport everything
-    // through the core in a single step.
+  app.ticker.add(() => {
+    // Clamp: a backgrounded tab returns one enormous delta, and the field should come back where
+    // it was rather than leap. Measured from the real clock, as a moment's step is, since the
+    // ticker caps its own step at a tenth of a second.
     const now = performance.now();
-    const wall = (now - lastFrameAt) / 1000;
+    const wall = Math.max(0, (now - lastFrameAt) / 1000);
     lastFrameAt = now;
-    frame(Math.min(ticker.deltaMS / 1000, 0.05), Math.min(Math.max(0, wall), MOMENT_STEP_CAP));
+    frame(Math.min(wall, FIELD_STEP_CAP), Math.min(wall, MOMENT_STEP_CAP));
   });
 
   return {

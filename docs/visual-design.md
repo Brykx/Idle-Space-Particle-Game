@@ -109,6 +109,7 @@ behind it.
 | A stretched sprite needs no silhouette | The same streak trick turned every lit meteoroid into a lozenge |
 | Seed anything generated | A sky that reshuffles when you resize the window stops being a place |
 | Measure, do not squint | A "dark rounded square" around the star turned out to be a uniform 7.2 either side |
+| A ball has to turn to read as one | At four or five minutes a turn every body read as a painted disc; at two, a surface slides across the middle faster than at the edge, and that is the strongest sign there is that it is round |
 | A frame is not a time step | Motes stepped clean over the dust core between frames: a 60 Hz screen caught a third of what it should, a 30 Hz one almost none |
 
 ---

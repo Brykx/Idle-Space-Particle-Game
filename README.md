@@ -96,6 +96,8 @@ tools/        headless pacing and career simulation; the body gallery
 - [Game design](docs/game-design.md) — the core formula, the ladder, the economy
 - [Visual design](docs/visual-design.md) — real in the window, minimal in the margins
 - [Implementation plan](docs/implementation-plan.md) — module layout, phases, testing, risks
+- [The system view](docs/system-view.md) — agreed, not yet built: stepping back from a
+  star to see its planets, and visiting the systems in your sky
 - [Technology evaluation](docs/tech-evaluation.md) — the simulation/economy split, and the
   stack that follows from it
 

@@ -533,8 +533,12 @@ test.describe('the game runs', () => {
 
     // A new page rather than a reload. `seedSave` installs an init script, and an init script
     // runs on every navigation — reloading here would helpfully write the old save back over
-    // the top and the test would be checking the fixture, not the game.
-    const returning = await page.context().newPage();
+    // the top and the test would be checking the fixture, not the game. The first page goes
+    // first, so a slow machine is drawing one field and not two; choosing the cloud and buying
+    // the card have both already written the save.
+    const context = page.context();
+    await page.close();
+    const returning = await context.newPage();
     await returning.goto('/');
     await openSheet(returning, 'Sky');
     await expect(returning.locator('.readouts .value').nth(1)).toHaveText('1');
@@ -693,7 +697,7 @@ test.describe('the game runs', () => {
     await choose('ocean');
     const ocean = await settled();
     await choose('desert');
-    // Measured at about 28 apart.
+    // Measured at about 38 apart.
     await expect
       .poll(warmth, { message: 'a desert is redder than an ocean', timeout: 30_000, intervals: [1000] })
       .toBeGreaterThan(ocean + 15);

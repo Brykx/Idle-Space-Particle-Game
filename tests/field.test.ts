@@ -154,7 +154,8 @@ describe('the field moves the same at any frame rate', () => {
     // 30 Hz one almost none.
     const fast = landed(144);
     expect(fast).toBeGreaterThan(80);
-    for (const fps of [60, 30, 20]) expect(landed(fps)).toBeGreaterThan(fast * 0.88);
+    // Down to four frames a second, which is as long a step as the field ever takes.
+    for (const fps of [60, 30, 20, 8, 4]) expect(landed(fps)).toBeGreaterThan(fast * 0.88);
   });
 
   it('does not let anything step clean over the core', () => {
