@@ -89,9 +89,9 @@ export interface SkyLayer {
    */
   merger(seed: number, onSeen: () => void): boolean;
   /**
-   * `wallDt` is real time, capped at a second: the nova and the merger run on it, as the sky's
-   * turning runs on the wall clock, so they come and go at the same pace however slowly the
-   * frames do.
+   * `wallDt` is real time, capped at a second: a star's arrival, the nova and the merger run on
+   * it, as the sky's turning runs on the wall clock, so they come and go at the same pace
+   * however slowly the frames do.
    */
   frame(dt: number, reducedMotion: boolean, wallDt?: number): void;
 }
@@ -522,7 +522,8 @@ export function createSky(textures: { star: Texture; glow: Texture; ring: Textur
       }
 
       if (arrival) {
-        arrival.t += dt;
+        // A star's arrival keeps the wall clock too, like the release that brought it.
+        arrival.t += wallDt;
         const t = arrival.t;
 
         // One ring of light opening round the newcomer, the way a struck surface rings.
