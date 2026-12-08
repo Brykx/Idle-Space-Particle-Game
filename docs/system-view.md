@@ -1,7 +1,6 @@
 # The system view: a design note
 
-A proposal, not yet built. It is written to be argued with: the questions at the end are the
-ones that decide what gets built.
+A design, agreed and not yet built. What was decided is at the end.
 
 ## 1. What it is
 
@@ -37,9 +36,6 @@ has to finish the thought.
   the frost line: rings, or a family of small moons.
 - **Spacing is roughly geometric,** each orbit about one and a half to two times the last,
   jittered by the seed: what real systems look like, without pretending to be one.
-- **Names are what astronomers would call them**: the star's own name and a letter in the
-  order the planets formed. Morning b and Morning c are the moons it gathered; Morning d is
-  the one that formed when it became an orange dwarf.
 - **At most nine.** More than that is a list, not a system.
 
 All of it is worked out from what a star record already stores — its id, the class it was
@@ -51,8 +47,9 @@ cloud's leaning, as their catalogue line does.
 
 - **The star**, small, drawn by the same shader as in the field, at the size a system view
   calls for.
-- **Orbits**, as faint ellipses in the same tilted plane as the field, so it is recognisably
-  the same disc seen from further away.
+- **Orbits, as faint lines**: thin ellipses in the same tilted plane as the field, barely
+  there, so each planet's path can be followed and it is recognisably the same disc seen from
+  further away.
 - **Planets on Kepler's orbits**: each period goes as its distance to the power one and a
   half, scaled so the innermost goes round in about half a minute. The outer giants creep, as
   they should.
@@ -61,8 +58,8 @@ cloud's leaning, as their catalogue line does.
 - **Drawn by the field's shaders**: rock, worlds with oceans or deserts, banded giants,
   rings. They need one change, to take their light from the star rather than from the fixed
   distant sun, which the moons and the wanderer already do.
-- **A name on tap**, and a line about it: "Morning c — hot and rocky, closer to its star than
-  Mercury is to the Sun." The Sky sheet lists them all.
+- **No names.** A planet is what it is, not a label: on tap, a line about it — "hot and rocky,
+  closer to its star than Mercury is to the Sun" — and nothing else.
 - **The sky behind it**, turning as always, with your other stars in it.
 
 ## 4. Getting there and back
@@ -80,7 +77,7 @@ cloud's leaning, as their catalogue line does.
 
 While the current star climbs, the view is live. At each class promotion a new planet
 condenses, out at the edge of the system: a ring of dust drawing in to a point over a few
-seconds, a whisper with its name, and a soft chime. If the view is not open the planet is
+seconds, a whisper saying what it is, and a soft chime. If the view is not open the planet is
 simply there the next time you look, and the Journal's stats count the planets you have made.
 
 Later, two things from the rare sights belong here:
@@ -112,15 +109,13 @@ In phases, each one deployable on its own:
 4. **The continuous pull-back** from the field into the view, instead of a crossfade
    (medium; optional).
 
-## 7. Questions for you
+## 7. Decided
 
-1. **Cosmetic only?** I would keep it so. A planet worth something would be a planet to
-   optimise, and the forks have shown that what one star was is worth having for its own
-   sake.
-2. **Where should it open from?** The caption link and the Sky sheet's "Visit", as above? Or
-   a gesture — scroll or pinch outwards past the field?
-3. **Names always, or on tap?** On tap keeps the view a picture; always makes it a chart.
-4. **Planets arriving as the star climbs, or all at once?** Arriving gives the long star
-   stages something to look forward to; all at once is simpler.
-5. **Is nine enough,** and should a system ever lose one — to the star, as the super-rare
-   sight already lets a wanderer go?
+- **Cosmetic only.** A planet worth something would be a planet to optimise.
+- **It opens from the caption**, with a quiet link once there is a star, **and from the Sky
+  sheet**, with "Visit" on each star.
+- **No names**, not even on tap.
+- **Orbits are drawn**, as faint lines.
+- **Planets arrive as the star climbs**, rather than all at once, so the long star stages
+  have something to look forward to.
+- **At most nine, and a system never loses one of yours.**
