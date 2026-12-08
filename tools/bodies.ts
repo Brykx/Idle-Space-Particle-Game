@@ -1,6 +1,7 @@
 import { createField, type FieldRates } from '../src/render/Field';
 import { turnDelay } from '../src/render/moment';
-import { STAGES, type Stage } from '../src/sim/stages';
+import { IGNITION_STAGE, STAGES, type Stage } from '../src/sim/stages';
+import { planetsOf } from '../src/sim/planets';
 
 /**
  * A dev-only gallery for the shader bodies.
@@ -32,6 +33,10 @@ import { STAGES, type Stage } from '../src/sim/stages';
  *   &sight=comet         a rare sight, after two seconds (or meteors, flare, nova, wanderer,
  *                        impact, and the rarest: swallowed, at a star, and merger); &at= as
  *                        above, and &seed= draws a different one
+ *   &view=system         step back to the star's planets after a second and a half; at a star
+ *                        stage. &giant=moons for five moons, a family round the first giant,
+ *                        &world=desert for a desert sister world, &climbed=6 for a full system,
+ *                        &form=4 for one more planet to form four seconds after that
  */
 
 const parent = document.getElementById('field') as HTMLElement;
@@ -166,4 +171,24 @@ if (SIGHT_KINDS.some((kind) => kind === sight)) {
     const kind = sight as (typeof SIGHT_KINDS)[number];
     if (!field.sight(kind, Number(params.get('seed') ?? 7))) label.textContent = `${label.textContent}  ·  no ${kind} here`;
   }, Number(params.get('at') ?? 2) * 1000);
+}
+
+if (params.get('view') === 'system') {
+  const giant = params.get('giant') === 'moons' ? 'moons' : 'rings';
+  const climbed = Number(params.get('climbed') ?? Math.max(0, STAGES.indexOf(stage) - IGNITION_STAGE));
+  const system = (more: number) =>
+    planetsOf({
+      seed: Number(params.get('seed') ?? 7),
+      moons: giant === 'moons' ? 5 : 2,
+      climbed: climbed + more,
+      world: params.get('world') === 'desert' ? 'desert' : 'ocean',
+      giant,
+    });
+  setTimeout(() => {
+    // For scripted screenshots: when the view began to step back, in page time.
+    (window as unknown as { systemAt?: number }).systemAt = performance.now();
+    field.setSystem(true, system(0));
+    const form = params.get('form');
+    if (form !== null) setTimeout(() => field.setSystem(true, system(1)), Number(form) * 1000);
+  }, Number(params.get('at') ?? 1.5) * 1000);
 }

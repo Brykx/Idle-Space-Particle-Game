@@ -834,6 +834,18 @@ vec4 shade(vec2 p, float d) {
 export const MOON_FRAGMENT = PREAMBLE + MOON + MAIN;
 
 /**
+ * A surface lit from a given direction rather than from the field's distant sun. The planets
+ * of a system are lit by their star, from whichever side it is on, so they show phases.
+ */
+function litBy(surface: string): string {
+  return PREAMBLE + 'uniform vec3 uLightDir;\n' + surface.replace(/\bLIGHT\b/g, 'normalize(uLightDir)') + MAIN;
+}
+
+/** A world, and a ring system, lit by a star wherever it is: for the planets in the system view. */
+export const LIT_WORLD_FRAGMENT = litBy(WORLD);
+export const LIT_RING_FRAGMENT = litBy(RING);
+
+/**
  * A wanderer: a planet with no star of its own. Most found so far are giants, so this is one:
  * belts of cold cloud, a faint blue haze at the limb, and lit by whatever it is passing, as a
  * moon is, so it shows phases and crosses a star's face dark.

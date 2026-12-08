@@ -105,6 +105,7 @@ import {
 import { turnDelay } from './render/moment';
 import { createAmbience, type Ambience } from './audio/ambience';
 import { SIGHTS, SIGHT_GAP, SIGHT_LIST, chanceIn, possibleSights, recordSight, type SightKind } from './sim/sights';
+import { planetsOf, systemSpecOf, type Planet } from './sim/planets';
 
 /**
  * The loop, and the view the UI reads.
@@ -374,6 +375,11 @@ export interface View {
   /** The rare sights, seen or not yet. */
   sights: SightView[];
 
+  /** Whether the star's planets can be visited: from First Light, while there is a star. */
+  systemAvailable: boolean;
+  /** Whether the view has stepped back to them. */
+  systemOpen: boolean;
+
   autoBuyReserve: number;
   autoBuyersUnlocked: number;
 
@@ -465,6 +471,8 @@ function emptyView(): View {
     achievementCount: ACHIEVEMENTS.length,
     achievementMultiplier: 'x1.00',
     sights: [],
+    systemAvailable: false,
+    systemOpen: false,
     autoBuyReserve: 0,
     autoBuyersUnlocked: 0,
     spawnRate: '0',
@@ -542,6 +550,10 @@ function createGame() {
   let askedSight: SightKind | null = null;
   /** The Journal's sights, kept until a record changes: they carry dates, which are not free. */
   let sightsCache: { key: string; views: SightView[] } = { key: '', views: [] };
+  /** Whether the view has stepped back to the star's planets. Not saved: a visit, not a place. */
+  let systemOpen = false;
+  /** The current star's planets, kept until a fact they are worked out from changes. */
+  let planetsCache: { key: string; planets: Planet[] } = { key: '', planets: [] };
 
   // ---------------------------------------------------------------- loading and saving
 
@@ -658,6 +670,27 @@ function createGame() {
     });
     offersCache = { key, views };
     return views;
+  }
+
+  // ---------------------------------------------------------------- the system view
+
+  /** The current star's planets, or null while there is no star to visit: before First Light,
+   *  between stars, or with no field to draw them in. */
+  function currentPlanets(): Planet[] | null {
+    if (!field?.hasSystem) return null;
+    const spec = systemSpecOf(state.cloud, shownStage());
+    if (!spec) return null;
+    const key = `${spec.seed}|${spec.moons}|${spec.climbed}|${spec.world}|${spec.giant}`;
+    if (key !== planetsCache.key) planetsCache = { key, planets: planetsOf(spec) };
+    return planetsCache.planets;
+  }
+
+  /** Step back to the planets, or in again. A star that is no longer there closes it. */
+  function showSystem(open: boolean): void {
+    if (systemOpen === open) return;
+    systemOpen = open;
+    refreshField();
+    refreshView();
   }
 
   // ---------------------------------------------------------------- moments
@@ -866,6 +899,11 @@ function createGame() {
     // --- the fork ------------------------------------------------------------------------
     const forkId = openFork(cloud, shownStage());
     view.fork = forkId && cloud ? forkView(forkId, cloud) : null;
+
+    // --- the system view ------------------------------------------------------------------
+    view.systemAvailable = currentPlanets() !== null;
+    if (!view.systemAvailable) systemOpen = false;
+    view.systemOpen = systemOpen;
 
     // --- the sky -----------------------------------------------------------------------
     view.stardust = formatStardust(state.stardust);
@@ -1152,6 +1190,11 @@ function createGame() {
       // comes back in close for the next run's first speck of dust.
       ladder: state.cloud ? ladderOf(state.totalMassEver) : 0,
     });
+    // The planets the star has so far. A promotion's new one forms at the turn, when the rest
+    // of the new stage arrives, and if the view is open it is seen forming.
+    const planets = currentPlanets();
+    if (!planets) systemOpen = false;
+    field.setSystem(systemOpen, planets ?? []);
     refreshSound();
   }
 
@@ -1206,6 +1249,8 @@ function createGame() {
   function watchSights(dt: number): void {
     if (!field || document.visibilityState !== 'visible') return;
     if (pending || view.moment !== '' || state.playTime < releasingUntil) return;
+    // Out among the planets the field is not on screen, so nothing can be seen happening in it.
+    if (systemOpen) return;
     watched += dt;
     sinceSight += dt;
     if (askedSight !== null && watched >= 1) {
@@ -1345,7 +1390,11 @@ function createGame() {
     askedSight = SIGHT_LIST.find((def) => def.kind === asked)?.kind ?? null;
 
     try {
-      field = await createField(fieldParent, { onArrive: arrived, onSight: sightSeen });
+      field = await createField(fieldParent, {
+        onArrive: arrived,
+        onSight: sightSeen,
+        onLeaveSystem: () => showSystem(false),
+      });
       refreshScene();
       refreshField();
     } catch (error) {
@@ -1443,6 +1492,11 @@ function createGame() {
       save();
       refreshView();
       refreshField();
+    },
+
+    /** Step back from the field to see the star's planets, or come back in to it. */
+    toggleSystem(): void {
+      showSystem(!systemOpen && currentPlanets() !== null);
     },
 
     /** Answer the fork that is open: an ocean world or a desert, rings or moons. */

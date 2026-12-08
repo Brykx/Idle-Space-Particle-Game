@@ -51,6 +51,18 @@
     </p>
   {/if}
 
+  <!-- From First Light on, the star's planets: the view steps back to see them, and in again. -->
+  {#if view.systemAvailable}
+    <p class="fork system">
+      <button
+        class="fork-option"
+        data-testid="system-toggle"
+        aria-pressed={view.systemOpen}
+        onclick={() => game.toggleSystem()}>{view.systemOpen ? 'Back to the star' : 'Its planets'}</button
+      >
+    </p>
+  {/if}
+
   {#if view.choosing}
     <button class="pill" data-testid="caption-choose" onclick={() => onopen('sky')}>Choose a cloud</button>
   {:else if view.complete}
