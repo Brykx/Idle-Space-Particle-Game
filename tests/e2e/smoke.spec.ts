@@ -1133,18 +1133,62 @@ test.describe('sound, if you want it', () => {
    * to render the drone, a note, a bell, and a moment's hush, chord and chime offline and look
    * at the samples: there should be sound, it should not clip, and none of it should be NaN —
    * which is what a bad parameter ramp produces, silently, in every browser.
+   *
+   * Then the neutron star and the hole, each scenario as the game would play it, measured in
+   * named stretches. `phone` is what a phone's small speaker could play of a stretch, which is
+   * where a sound under 100 Hz without its octave would go missing.
    */
   test('renders the drone and every sound a moment makes, audible, unclipped and finite', async ({ page }) => {
+    type Stretch = { peak: number; rms: number; phone: number };
+    type Sample = { peak: number; rms: number; nan: boolean; windows: Record<string, Stretch> };
     await page.goto('/?audiotest');
     await page.waitForFunction(() => '__renderAmbience' in window);
-    const result = await page.evaluate(async () => {
-      const render = (window as unknown as { __renderAmbience: (s: number) => Promise<{ peak: number; rms: number; nan: boolean }> }).__renderAmbience;
-      return render(6);
-    });
+    const render = (what: number | string) =>
+      page.evaluate((w) => (window as unknown as { __renderAmbience: (w: number | string) => Promise<Sample> }).__renderAmbience(w), what);
+    const result = await render(6);
     expect(result.nan).toBe(false);
     expect(result.peak).toBeGreaterThan(0.01);
     expect(result.peak).toBeLessThan(0.99);
     expect(result.rms).toBeGreaterThan(0.002);
+
+    const sounds: Record<string, Sample> = {};
+    for (const name of ['holeAtRest', 'holeFed', 'heartbeat', 'collapse', 'ring', 'chirp', 'farFuture', 'bflatMoments']) {
+      const sample = await render(name);
+      expect(sample.nan, `${name}: finite`).toBe(false);
+      expect(sample.peak, `${name}: heard`).toBeGreaterThan(0.01);
+      expect(sample.peak, `${name}: unclipped`).toBeLessThan(0.99);
+      sounds[name] = sample;
+    }
+    const at = (name: string, stretch: string): Stretch => {
+      const found = sounds[name]?.windows[stretch];
+      if (!found) throw new Error(`${name} has no stretch called ${stretch}`);
+      return found;
+    };
+
+    // The hole in B♭ is heard on a phone at rest, and more of it while it feeds: the breath.
+    expect(at('holeAtRest', 'settled').phone).toBeGreaterThan(0.004);
+    expect(at('holeFed', 'settled').phone).toBeGreaterThan(at('holeAtRest', 'settled').phone * 1.15);
+    // A neutron star's heartbeat stands out of its drone.
+    expect(at('heartbeat', 'beat').phone).toBeGreaterThan(at('heartbeat', 'between').phone * 1.2);
+    // The collapse: heard as it begins, nothing at all from 9 to 16 s into it, then the bell and
+    // the drone back in the new key.
+    expect(at('collapse', 'before').rms).toBeGreaterThan(0.002);
+    expect(at('collapse', 'dark').rms).toBeLessThan(1e-4);
+    expect(at('collapse', 'bell').phone).toBeGreaterThan(0.004);
+    expect(at('collapse', 'back').rms).toBeGreaterThan(0.002);
+    // Falling at once, with no dark: the bell over the drone.
+    expect(at('ring', 'bell').phone).toBeGreaterThan(at('ring', 'before').phone);
+    // The chirp rises out of the hole's drone.
+    expect(at('chirp', 'rising').phone).toBeGreaterThan(at('chirp', 'before').phone * 1.4);
+    // The far future: the sky's chord, its last red dwarf, the hole's last light and the chord
+    // after it, the sky returning, and now.
+    for (const stretch of ['chord', 'lastStar', 'evaporation', 'lastLight', 'return', 'now']) {
+      expect(at('farFuture', stretch).phone, stretch).toBeGreaterThan(0.001);
+    }
+    // And every old sound that follows the root still sounds in B♭.
+    for (const stretch of ['bell', 'chord', 'chime', 'toll', 'glint']) {
+      expect(at('bflatMoments', stretch).phone, stretch).toBeGreaterThan(0.003);
+    }
   });
 });
 
