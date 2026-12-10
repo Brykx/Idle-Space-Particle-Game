@@ -7,6 +7,15 @@ import { ACHIEVEMENTS } from './achievements';
 import { TRAITS, capOf, firstCloud, isCloud, type Cloud, type Trait } from './clouds';
 import type { Forks } from './system';
 import { asSightLog } from './sights';
+import {
+  HOLE_LIMIT,
+  NEUTRON_STAR,
+  TOV_LIMIT,
+  closeFeeding,
+  isHeld,
+  type Feeding,
+  type Hole,
+} from './hole';
 
 /**
  * Serialisation, migration, and the export string.
@@ -160,6 +169,13 @@ const MIGRATIONS: Record<number, (raw: SaveBlob) => SaveBlob> = {
       settings,
     };
   },
+
+  /**
+   * 5 -> 6: the black hole. A save from before it has none and is feeding nothing, so both are
+   * absent and load as null. A veteran with blue stars in the sky is offered First Dark the next
+   * time they choose what comes next, rather than handed a hole they never made.
+   */
+  5: (raw) => ({ ...raw, version: 6, hole: null, feeding: null }),
 };
 
 export function serialize(s: GameState): SaveBlob {
@@ -187,6 +203,8 @@ export function serialize(s: GameState): SaveBlob {
     settings: { ...s.settings },
     stats: { ...s.stats },
     sights: { ...s.sights },
+    hole: s.hole ? { ...s.hole } : null,
+    feeding: s.feeding ? { ...s.feeding } : null,
   };
 }
 
@@ -218,6 +236,49 @@ function asStarRecord(v: unknown): StarRecord | null {
     y: unit(r.y),
     ...(r.world === 'ocean' || r.world === 'desert' ? { world: r.world } : {}),
     ...(r.giant === 'rings' || r.giant === 'moons' ? { giant: r.giant } : {}),
+    ...(typeof r.seed === 'number' && Number.isFinite(r.seed) ? { seed: r.seed >>> 0 } : {}),
+    ...(r.fell === true ? { fell: true } : {}),
+  };
+}
+
+/** A black hole from a save, or null. Its mass is kept within the ladder. */
+function asHole(v: unknown): Hole | null {
+  if (typeof v !== 'object' || v === null) return null;
+  const h = v as Record<string, unknown>;
+  const suns = asFiniteNumber(h.suns, NaN);
+  if (!(suns >= TOV_LIMIT)) return null;
+  return {
+    suns: Math.min(HOLE_LIMIT, suns),
+    bornAt: asFiniteNumber(h.bornAt, 0),
+    star: Math.max(0, Math.floor(asFiniteNumber(h.star, 0))),
+    mergers: Math.max(0, Math.floor(asFiniteNumber(h.mergers, 0))),
+    fed: Math.max(0, asFiniteNumber(h.fed, 0)),
+    feedings: Math.max(0, Math.floor(asFiniteNumber(h.feedings, 0))),
+  };
+}
+
+/**
+ * A feeding from a save, or null. The first, a neutron star's, only makes sense before there
+ * is a hole and every later one only after, so a feeding that disagrees with the hole is
+ * dropped rather than guessed at.
+ */
+function asFeeding(v: unknown, hole: Hole | null): Feeding | null {
+  if (typeof v !== 'object' || v === null) return null;
+  const f = v as Record<string, unknown>;
+  const kind = f.kind === 'companion' || f.kind === 'gas' ? f.kind : null;
+  if (!kind || (kind === 'gas' && !hole)) return null;
+  const length = asFiniteNumber(f.length, NaN);
+  if (!(length > 0 && length <= 48 * 3600)) return null;
+  const from = Math.min(HOLE_LIMIT, Math.max(NEUTRON_STAR, asFiniteNumber(f.from, NEUTRON_STAR)));
+  const star = Math.floor(asFiniteNumber(f.star, NaN));
+  return {
+    kind,
+    name: typeof f.name === 'string' && f.name.length > 0 ? f.name.slice(0, 48) : 'Gas',
+    from,
+    fed: Math.min(length, Math.max(0, asFiniteNumber(f.fed, 0))),
+    length,
+    startedAt: Math.max(0, asFiniteNumber(f.startedAt, 0)),
+    ...(star >= 1 ? { star } : {}),
   };
 }
 
@@ -319,8 +380,10 @@ export function deserialize(raw: unknown, now = Date.now()): GameState {
   const cloud = blob.cloud === null ? null : (asCloud(blob.cloud) ?? (sky.length === 0 ? firstCloud() : null));
   const stardust = Math.max(0, Math.floor(asFiniteNumber(Number(blob.stardust), 0)));
   const playTime = Math.max(0, asFiniteNumber(blob.playTime, 0));
+  const hole = asHole(blob.hole);
+  const feeding = asFeeding(blob.feeding, hole);
 
-  return {
+  const state: GameState = {
     ...base,
     mass: asDecimal(blob.mass, '0'),
     totalMassEver,
@@ -358,7 +421,18 @@ export function deserialize(raw: unknown, now = Date.now()): GameState {
       exports: Math.max(0, Math.floor(asFiniteNumber(stats.exports, 0))),
     },
     sights: asSightLog(blob.sights),
+    hole,
+    feeding,
   };
+
+  // Only one of a star and a feeding is ever under way, except a neutron star waiting at the
+  // limit. A save holding both otherwise keeps the star: a finished feeding is folded into the
+  // hole, and one still going is folded in as far as it got.
+  if (state.cloud && state.feeding && !isHeld(state)) {
+    if (state.hole) closeFeeding(state);
+    else state.feeding = null;
+  }
+  return state;
 }
 
 /** FNV-1a. Detects a truncated or mangled export string; it is not a security measure. */

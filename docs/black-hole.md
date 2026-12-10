@@ -77,13 +77,13 @@ time the caption counts real ones. Its ladder is its own list (`sim/hole.ts`), k
 | Class | From (suns) | Analogue | Feeding hours to cross |
 |---|---|---|---|
 | (Neutron Star) | 1.4 | what your supernova left | 0.5 |
-| Black Hole | 2.3 | the TOV limit | 4 |
-| Stellar Black Hole | 10 | Cygnus X-1, 21 suns | 8 |
-| Heavy Black Hole | 60 | GW150914's remnant, 62 suns | 16 |
-| Intermediate Black Hole | 1,000 | Omega Centauri's, at least 8,200 | 36 |
-| Supermassive Black Hole | 1e6 | Sagittarius A\*, 4.3 million | 60 |
+| Black Hole | 2.3 | the TOV limit | 6 |
+| Stellar Black Hole | 10 | Cygnus X-1, 21 suns | 12 |
+| Heavy Black Hole | 60 | GW150914's remnant, 62 suns | 24 |
+| Intermediate Black Hole | 1,000 | Omega Centauri's, at least 8,200 | 60 |
+| Supermassive Black Hole | 1e6 | Sagittarius A\*, 4.3 million | 72 |
 | Quasar | 1e8 | 3C 273, the first quasar found | 96 |
-| Ultramassive Black Hole | 1e10, to the limit at 5e10 | TON 618, about 40 billion | 72 |
+| Ultramassive Black Hole | 1e10, to the limit at 5e10 | TON 618, about 40 billion | 60 |
 
 The ladder ends at about fifty billion suns because no disc can feed a hole past it: further
 out, gas becomes stars before it can fall in (King 2016). That is the same kind of wall as

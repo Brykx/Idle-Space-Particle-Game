@@ -3,8 +3,9 @@ import { UPGRADE_IDS, type UpgradeId } from './upgrades';
 import { STARDUST_IDS, type StardustId, type StarRecord } from './sky';
 import { firstCloud, mix, type Cloud } from './clouds';
 import type { SightLog } from './sights';
+import type { Feeding, Hole } from './hole';
 
-export const SAVE_VERSION = 5;
+export const SAVE_VERSION = 6;
 
 export interface Settings {
   notation: Notation;
@@ -100,6 +101,16 @@ export interface GameState {
   stats: Stats;
   /** What rare sights you have seen, and when. A lifetime record: it survives every star. */
   sights: SightLog;
+
+  // --- the black hole ------------------------------------------------------------------
+  /** Null until a neutron star from your sky is fed past the limit and let fall. Never let go. */
+  hole: Hole | null;
+  /**
+   * What is falling into the hole, or into the neutron star before First Dark. Only one of a
+   * cloud and a feeding is ever under way, except a neutron star waiting at the limit, which
+   * can wait through a star for you to let it fall.
+   */
+  feeding: Feeding | null;
 }
 
 export function initialState(now = Date.now()): GameState {
@@ -153,6 +164,8 @@ export function initialState(now = Date.now()): GameState {
       exports: 0,
     },
     sights: {},
+    hole: null,
+    feeding: null,
   };
 }
 
@@ -174,5 +187,7 @@ export function cloneState(s: GameState): GameState {
     settings: { ...s.settings },
     stats: { ...s.stats },
     sights: { ...s.sights },
+    hole: s.hole ? { ...s.hole } : null,
+    feeding: s.feeding ? { ...s.feeding } : null,
   };
 }
