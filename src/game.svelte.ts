@@ -111,7 +111,7 @@ function accentOf(rgb: number): string {
   return `rgb(${r}, ${g}, ${b})`;
 }
 import { deserialize, exportSave as exportSaveString, importSave, serialize } from './sim/save';
-import { clearSave, readSave, writeSave } from './storage';
+import { askToKeep, clearSave, readSave, writeSave } from './storage';
 import { createField, type FieldHandle, type MomentKind, type SkyStar } from './render/Field';
 import {
   FORK_STAGE,
@@ -1817,6 +1817,8 @@ function createGame() {
         title: done.star.name,
         body: `${stageAt(safeStageIndex(done.star.stage)).name}. It leaves ${FATE_WORDS[done.fate]}. ${formatStardust(paid)} stardust${done.discovery ? ', for a discovery among it' : ''}.`,
       });
+      // There is a star in the sky now: worth asking the browser to keep.
+      askToKeep();
       if (done.fell && state.hole) {
         announcements.splice(1, 0, {
           eyebrow: 'Its neutron star',
