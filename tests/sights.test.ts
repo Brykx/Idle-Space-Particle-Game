@@ -57,6 +57,34 @@ describe('what can be seen', () => {
   });
 });
 
+describe('at the hole', () => {
+  function withHole(suns: number): GameState {
+    const s = at(null);
+    s.hole = { suns, bornAt: NOW, star: 1, mergers: 0, fed: 0, feedings: 1 };
+    return s;
+  }
+
+  it('hears two holes becoming one once you have one, and never before', () => {
+    expect(possibleSights(at('blueSupergiant'), false)).not.toContain('heard');
+    expect(possibleSights(withHole(4), false)).toContain('heard');
+    // Heard, not seen: it comes with reduced motion too.
+    expect(possibleSights(withHole(4), true)).toContain('heard');
+  });
+
+  it('tears a star apart only between a heavy hole and the Hills mass', () => {
+    expect(possibleSights(withHole(20), false)).not.toContain('torn');
+    expect(possibleSights(withHole(500), false)).toContain('torn');
+    expect(possibleSights(withHole(5e8), false)).not.toContain('torn');
+    expect(possibleSights(withHole(500), true)).not.toContain('torn');
+    // A hole has no surface to scar.
+    expect(possibleSights(withHole(500), false)).not.toContain('impact');
+    // And while a star is being made, the hole is not in the middle.
+    const making = withHole(500);
+    making.cloud = firstCloud();
+    expect(possibleSights(making, false)).not.toContain('torn');
+  });
+});
+
 describe('how rare', () => {
   it('comes to about one sight every ten minutes of watching, all together', () => {
     // At a planet, where most of the ordinary ones can happen, and with the gap after each.
@@ -74,7 +102,7 @@ describe('how rare', () => {
       if (def.tier === 'rarest') expect(def.every).toBeGreaterThanOrEqual(8 * 3600);
       else expect(def.every).toBeLessThanOrEqual(3600);
     }
-    expect(SIGHT_LIST.filter((def) => def.tier === 'rarest').map((def) => def.kind).sort()).toEqual(['merger', 'swallowed']);
+    expect(SIGHT_LIST.filter((def) => def.tier === 'rarest').map((def) => def.kind).sort()).toEqual(['heard', 'merger', 'swallowed']);
   });
 
   it('has no memory: the chance in a step depends only on the step', () => {

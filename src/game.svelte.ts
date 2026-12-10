@@ -1612,10 +1612,15 @@ function createGame() {
   }
 
   function sightViews(): SightView[] {
-    const key = SIGHT_LIST.map((def) => `${state.sights[def.kind]?.count ?? 0}@${state.sights[def.kind]?.first ?? 0}`).join('|');
+    const key =
+      SIGHT_LIST.map((def) => `${state.sights[def.kind]?.count ?? 0}@${state.sights[def.kind]?.first ?? 0}`).join('|') +
+      `|${state.hole !== null}`;
     if (key === sightsCache.key) return sightsCache.views;
     const date = (ms: number) => new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-    const views = SIGHT_LIST.map((def) => {
+    // What only a black hole shows is left out of the list until there is one: it is not a
+    // promise the Journal should make before the game does.
+    const listed = SIGHT_LIST.filter((def) => !def.needsHole || state.hole !== null || state.sights[def.kind]);
+    const views = listed.map((def) => {
       const record = state.sights[def.kind];
       // The rarest are a surprise: named once they have come, and not before.
       const secret = def.tier === 'rarest' && !record;

@@ -1295,6 +1295,8 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       const seen = (): void => options.onSight?.(kind);
       if (kind === 'nova') return sky.nova(seed, seen);
       if (kind === 'merger') return sky.merger(seed, seen);
+      // Heard rather than seen, so it comes with reduced motion too, as only a sound.
+      if (kind === 'heard') return sights.heard(sightFrame, seed, seen, rates.reducedMotion);
       // The rest are motion, and reduced motion leaves them out.
       if (rates.reducedMotion || !sightFrame) return false;
       return sights.start(kind, sightFrame, seed, seen);

@@ -31,8 +31,9 @@ import { planetsOf } from '../src/sim/planets';
  *   &ladder=9            where the view stands, as a point on the ladder (default: the stage's)
  *   &spawn=150           how fast things fall in; late in a real run it is much faster than 30
  *   &sight=comet         a rare sight, after two seconds (or meteors, flare, nova, wanderer,
- *                        impact, and the rarest: swallowed, at a star, and merger); &at= as
- *                        above, and &seed= draws a different one
+ *                        impact, and the rarest: swallowed, at a star, and merger; at the
+ *                        black hole, torn, and heard); &at= as above, and &seed= draws a
+ *                        different one
  *   &view=system         step back to the star's planets after a second and a half; at a star
  *                        stage. &giant=moons for five moons, a family round the first giant,
  *                        &world=desert for a desert sister world, &climbed=6 for a full system,
@@ -163,7 +164,7 @@ if (promoteTo) {
 }
 
 const sight = params.get('sight');
-const SIGHT_KINDS = ['comet', 'meteors', 'flare', 'nova', 'wanderer', 'impact', 'swallowed', 'merger'] as const;
+const SIGHT_KINDS = ['comet', 'meteors', 'flare', 'nova', 'wanderer', 'impact', 'swallowed', 'merger', 'torn', 'heard'] as const;
 if (SIGHT_KINDS.some((kind) => kind === sight)) {
   setTimeout(() => {
     // For scripted screenshots: when the sight began, in page time.
