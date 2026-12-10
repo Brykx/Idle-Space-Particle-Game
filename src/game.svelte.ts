@@ -646,7 +646,8 @@ function createGame() {
   let saveTimer = 0;
   let messageTimer = 0;
   let announceTimer = 0;
-  const announcements: Array<{ eyebrow: string; title: string; body: string }> = [];
+  /** Lines waiting to be said, each with a sound to make as it is, if it has one. */
+  const announcements: Array<{ eyebrow: string; title: string; body: string; sound?: () => void }> = [];
   /**
    * A promotion being shown as a moment. Until its turn the field, the caption and the drone
    * all stay on the stage it is leaving, so the new body, its name and the bell arrive
@@ -735,6 +736,7 @@ function createGame() {
     view.announceTitle = next.title;
     view.announceBody = next.body;
     announceTimer = ANNOUNCE_SECONDS;
+    next.sound?.();
   }
 
   // ---------------------------------------------------------------- forecasts
@@ -890,6 +892,8 @@ function createGame() {
       return;
     }
     collapsing = { turnIn: COLLAPSE_TURN };
+    // From the moment it begins: drawn in, then a glide down into silence until the bell.
+    ambience?.collapse();
     view.moment = 'collapse';
     view.momentPhase = 'gather';
     momentTimer = 0;
@@ -900,6 +904,8 @@ function createGame() {
     collapsing = null;
     if (!letItFall(state, Date.now())) return;
     refreshField();
+    // The hole ringing, as it settles: its own notes, and the drone back in its key.
+    ambience?.ring();
     const first = HOLE_CLASSES[0];
     announcements.unshift({ eyebrow: 'Collapse', title: first?.name ?? 'Black Hole', body: first?.blurb ?? '' });
     showNextAnnouncement();
@@ -1535,7 +1541,18 @@ function createGame() {
     const middle = holeInMiddle();
     const stage = middle ? stageIndexById(middle === 'neutron' ? 'neutronStar' : 'blackHole') : shownStage();
     const body = stageAt(stage).look.body;
-    ambience.setState({ stage, luminous: body === 'star' || body === 'ember', present: state.cloud !== null || middle !== null });
+    const suns = middle ? holeSuns(state) : null;
+    ambience.setState({
+      stage,
+      luminous: body === 'star' || body === 'ember',
+      present: state.cloud !== null || middle !== null,
+      // In B♭, the note of the hole in the Perseus cluster: a heartbeat for a neutron star,
+      // quicker while it is fed; Hawking quanta for a hole, colder as it grows, and its breath
+      // while something is falling in.
+      ...(middle && suns !== null
+        ? { hole: { kind: middle, feed: isFeeding(state) && !isHeld(state) ? 1 : 0, orders: Math.log10(suns) } }
+        : {}),
+    });
   }
 
   /** The stars you have made, as the renderer draws them. */
@@ -1596,7 +1613,10 @@ function createGame() {
 
   function startSight(kind: SightKind): void {
     // One the field cannot show now never happened, and costs nothing.
-    if (field?.sight(kind, Math.floor(Math.random() * 2 ** 31))) sinceSight = 0;
+    if (!field?.sight(kind, Math.floor(Math.random() * 2 ** 31))) return;
+    sinceSight = 0;
+    // Two holes far off, becoming one: what there is of it is the chirp, rising as they close.
+    if (kind === 'heard') ambience?.chirp();
   }
 
   /** The field says a sight has been on screen long enough to have been seen. */
@@ -1829,6 +1849,8 @@ function createGame() {
           eyebrow: 'Its neutron star',
           title: 'Fell into your black hole',
           body: `It is ${formatSuns(state.hole.suns)} now. The rest left as a ripple in space.`,
+          // The two becoming one, heard as the line says it.
+          sound: () => ambience?.chirp(),
         });
       }
       showNextAnnouncement();
