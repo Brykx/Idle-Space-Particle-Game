@@ -187,7 +187,7 @@ export function quantumPitch(orders: number, u: number): number {
  * so that it arrives exactly. `gain` covers the chirp and its ringdown, peaking at 1.
  */
 export function chirpCurves(root: number, seconds: number, rate = 400): { frequency: Float32Array; gain: Float32Array; start: number; end: number } {
-  const s = Math.max(0.2, clamp(seconds, 0.2, 30, 1.6));
+  const s = clamp(seconds, 0.2, 30, 1.6);
   const start = octaveInto(root, 100);
   const end = start * 4 * semitone(10);
   const T = s / (1 - Math.pow(end / start, -8 / 3));
@@ -292,7 +292,7 @@ export function returnGlintPartials(step: number): Array<{ frequency: number; we
     const frequency = HOLE_ROOT * 4 * semitone(pitchClass) * Math.pow(2, k);
     const x = Math.log2(frequency / centre) / 0.9;
     const weight = Math.exp(-0.5 * x * x);
-    if (weight > 0.02 && frequency >= 100 && frequency < 8000) partials.push({ frequency, weight });
+    if (weight > 0.05 && frequency >= 100 && frequency < 8000) partials.push({ frequency, weight });
   }
   const sum = partials.reduce((total, p) => total + p.weight, 0);
   for (const p of partials) p.weight /= sum;
@@ -909,7 +909,8 @@ export function buildVoice(ctx: BaseAudioContext, destination: AudioNode): Voice
       hold(body.gain, at);
       body.gain.setTargetAtTime(0, at, 3);
       body.gain.setValueAtTime(0, at + 14);
-      const level = skyChordLevel(voices.length);
+      // Each voice is a pair of sines, each carrying half of the voice's share.
+      const level = skyChordLevel(voices.length) / 2;
       const byIndex: Array<ChordGroup | undefined> = [];
       const groups = groupSkyVoices(voices).map((group, i) => {
         const gain = ctx.createGain();
@@ -924,9 +925,7 @@ export function buildVoice(ctx: BaseAudioContext, destination: AudioNode): Voice
           const osc = ctx.createOscillator();
           osc.frequency.value = skyChordPitch(group.classIndex);
           osc.detune.value = detune;
-          const half = ctx.createGain();
-          half.gain.value = 0.5;
-          osc.connect(half).connect(gain);
+          osc.connect(gain);
           osc.start(at);
           return osc;
         });
@@ -967,10 +966,10 @@ export function buildVoice(ctx: BaseAudioContext, destination: AudioNode): Voice
       if (phase === 'collapse') return;
       const out = ctx.createGain();
       out.gain.setValueAtTime(0, at);
-      out.gain.linearRampToValueAtTime(0.06, at + 0.004);
+      out.gain.linearRampToValueAtTime(0.09, at + 0.004);
       out.gain.exponentialRampToValueAtTime(0.0001, at + 1.5);
       const panner = ctx.createStereoPanner();
-      panner.pan.value = ((Math.abs(step * 0.618034) % 1) - 0.5) * 0.8;
+      panner.pan.value = clamp(((Math.abs(step * 0.618034) % 1) - 0.5) * 0.8, -1, 1, 0);
       out.connect(panner);
       if (future) {
         panner.connect(future.bus);
