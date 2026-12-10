@@ -359,6 +359,17 @@ export interface SightView {
   when: string;
 }
 
+/** A class on the hole's own ladder, weighed in suns. */
+export interface HoleRungView {
+  id: string;
+  name: string;
+  analogue: string;
+  /** Where it begins, in suns. */
+  from: string;
+  reached: boolean;
+  current: boolean;
+}
+
 export interface StageRowView {
   id: string;
   name: string;
@@ -397,6 +408,8 @@ export interface View {
   /** What the next promotion would multiply income by, e.g. "x2.9". Empty at the top. */
   nextPromotion: string;
   stages: StageRowView[];
+  /** The hole's ladder, from the TOV limit to the end of what a disc can feed. */
+  holeLadder: HoleRungView[];
 
   // --- the run -------------------------------------------------------------------------
   /** Between stars, choosing the next cloud. The field is empty. */
@@ -557,6 +570,7 @@ function emptyView(): View {
     sky: [],
     skyBonus: 'x1.00',
     stages: [],
+    holeLadder: [],
     moment: '',
     momentPhase: '',
     announceEyebrow: '',
@@ -1205,14 +1219,29 @@ function createGame() {
       };
     });
 
+    // The two a collapse brings are reached once they are yours: a neutron star in your sky,
+    // and the hole one of them became.
+    const haveNeutronStar = firstNeutronStar(state.sky) !== null;
     view.stages = STAGES.map((stage, index) => ({
       id: stage.id,
       name: stage.name,
       analogue: stage.analogue,
       threshold: stage.threshold ? format(stage.threshold, notation) : '—',
       viaCollapse: stage.threshold === null,
-      reached: stage.threshold !== null && index <= progress.index,
-      current: index === progress.index,
+      reached:
+        stage.threshold !== null
+          ? index <= progress.index
+          : (stage.id === 'neutronStar' && haveNeutronStar) || (stage.id === 'blackHole' && state.hole !== null),
+      current: index === progress.index && state.cloud !== null,
+    }));
+    const holeAt = state.hole ? holeClassFor(holeSuns(state) ?? state.hole.suns) : -1;
+    view.holeLadder = HOLE_CLASSES.map((rung, index) => ({
+      id: rung.id,
+      name: rung.name,
+      analogue: rung.analogue,
+      from: formatSuns(rung.from),
+      reached: index <= holeAt,
+      current: index === holeAt,
     }));
 
     view.spawnRate = rates.spawnRate.toFixed(1);
