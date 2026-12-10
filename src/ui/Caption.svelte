@@ -17,8 +17,8 @@
 -->
 <section class="caption" data-testid="caption">
   <button class="what" onclick={() => onopen()} title="Open the sheet">
-    <span class="stage-name">{view.choosing ? 'Between stars' : view.stageName}</span>
-    {#if !view.choosing}
+    <span class="stage-name">{view.subject === 'none' ? 'Between stars' : view.stageName}</span>
+    {#if view.subject !== 'none'}
       <span class="mass num">{view.mass}</span>
     {/if}
   </button>
@@ -63,8 +63,14 @@
     </p>
   {/if}
 
-  {#if view.choosing}
-    <button class="pill" data-testid="caption-choose" onclick={() => onopen('sky')}>Choose a cloud</button>
+  {#if view.moment === 'collapse'}
+    <!-- Nothing to press while it falls. -->
+  {:else if view.held}
+    <button class="pill" data-testid="caption-fall" onclick={() => onopen('sky')}>Let it fall…</button>
+  {:else if view.choosing}
+    <button class="pill" data-testid="caption-choose" onclick={() => onopen('sky')}
+      >{view.feedingOffers.length > 0 ? 'Choose what comes next' : 'Choose a cloud'}</button
+    >
   {:else if view.complete}
     <button class="pill" data-testid="caption-release" onclick={() => onopen('sky')}>Let it go…</button>
   {:else if view.beginnable}

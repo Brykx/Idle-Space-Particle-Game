@@ -38,6 +38,7 @@ import { forecastCloud, forecastRun, roughly } from './sim/forecast';
 import {
   IGNITION_STAGE,
   STAGES,
+  SUMMIT_STAGE,
   stageAt,
   stageIndexById,
   stageIndexFor,
@@ -45,6 +46,26 @@ import {
   stageProgress,
   type Fate,
 } from './sim/stages';
+import {
+  HOLE_CLASSES,
+  TOV_LIMIT,
+  chooseFeeding,
+  classFraction,
+  feedingDone,
+  feedingOffers,
+  firstNeutronStar,
+  formatSuns,
+  grow,
+  holeClassFor,
+  holeSuns,
+  isFeeding,
+  isHeld,
+  letItFall,
+  restHole,
+  secondsToReach,
+  type Feeding,
+  type Hole,
+} from './sim/hole';
 import { COMPLETE_AT } from './sim/clouds';
 
 /** Blend two packed RGB colours. */
@@ -150,6 +171,13 @@ const FIRST_SIGHT_AFTER = 60;
 /** A gap larger than this is treated as an absence and credited through the offline path. */
 const OFFLINE_THRESHOLD = 2;
 
+/** Seconds from letting a neutron star fall to the hole: the collapse moment's turn. */
+const COLLAPSE_TURN = 17;
+/** Particles a second falling into a hole being fed, as the eye should see it. */
+const HOLE_SPAWN = 70;
+/** And into a neutron star being fed by its companion: a thinner stream. */
+const NEUTRON_SPAWN = 40;
+
 /** "second", "third", … for the line a sight you have seen before gets. */
 function ordinal(n: number): string {
   const words = ['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'eleventh', 'twelfth'];
@@ -233,6 +261,55 @@ export interface ForkView {
   options: Array<{ id: string; label: string; chosen: boolean }>;
 }
 
+/** What is falling into the hole, or into the neutron star before it falls. */
+export interface FeedingView {
+  name: string;
+  /** The first: a neutron star, fed by its companion. */
+  first: boolean;
+  /** The mass now, and when everything has fallen in. */
+  suns: string;
+  to: string;
+  /** How long until it has all fallen in, in words. Empty while a neutron star waits. */
+  left: string;
+  /** A hole can be let rest; a neutron star on its way to the limit cannot. */
+  canRest: boolean;
+  /** For the first, the name of the star whose neutron star it is. */
+  star: string;
+}
+
+/** A feeding on offer between stars, beside the clouds. */
+export interface FeedingOfferView {
+  index: number;
+  name: string;
+  /** "about an hour", "a few hours", "overnight". */
+  length: string;
+  /** The mass it leaves the hole at. */
+  to: string;
+  /** The class it reaches, if it climbs to a new one. Empty if not. */
+  reaches: string;
+  /** The first: a neutron star from your sky. */
+  first: boolean;
+  /** For the first, the name of the star whose neutron star it is. */
+  star: string;
+}
+
+/** Your black hole, as the Sky sheet tells it. */
+export interface HoleView {
+  className: string;
+  suns: string;
+  analogue: string;
+  blurb: string;
+  /** The star whose neutron star it was. */
+  star: string;
+  /** The day it fell. */
+  born: string;
+  /** Neutron stars that have fallen in since. */
+  mergers: number;
+  /** 0..1 across its class, and the class after it. */
+  fraction: number;
+  next: string;
+}
+
 export interface StarView {
   id: number;
   name: string;
@@ -249,6 +326,8 @@ export interface StarView {
   cloud: string;
   x: number;
   y: number;
+  /** Its neutron star fell into your black hole. */
+  fell: boolean;
 }
 
 export interface ElementRowView {
@@ -358,7 +437,7 @@ export interface View {
    * gather to a few seconds past its turn, or a released star arriving in your sky. The page
    * dims the caption through First Light's dark, and the browser tests wait on it.
    */
-  moment: MomentKind | 'arrival' | '';
+  moment: MomentKind | 'arrival' | 'collapse' | '';
   /** Before a promotion's turn, or after it. */
   momentPhase: 'gather' | 'after' | '';
 
@@ -374,6 +453,21 @@ export interface View {
 
   /** The rare sights, seen or not yet. */
   sights: SightView[];
+
+  // --- the black hole --------------------------------------------------------------------
+  /**
+   * What is in the middle of the screen: a star being made, a neutron star or a hole being fed
+   * (or a hole at rest between stars), or nothing at all.
+   */
+  subject: 'star' | 'neutron' | 'hole' | 'none';
+  /** A neutron star at the limit, held up by its spin, waiting for you to let it fall. */
+  held: boolean;
+  /** The feeding under way, if there is one. */
+  feeding: FeedingView | null;
+  /** Feedings on offer between stars. */
+  feedingOffers: FeedingOfferView[];
+  /** Your black hole, once there is one. */
+  hole: HoleView | null;
 
   /** Whether the star's planets can be visited: from First Light, while there is a star. */
   systemAvailable: boolean;
@@ -420,6 +514,8 @@ export interface View {
   awayDuration: string;
   /** Set when the absence promoted you, e.g. "Planet". */
   awayStage: string;
+  /** What fell into the hole while you were away, as "4.1 suns to 9.8 suns". Empty if nothing. */
+  awayHole: string;
 
   message: string;
   saved: boolean;
@@ -471,6 +567,11 @@ function emptyView(): View {
     achievementCount: ACHIEVEMENTS.length,
     achievementMultiplier: 'x1.00',
     sights: [],
+    subject: 'star',
+    held: false,
+    feeding: null,
+    feedingOffers: [],
+    hole: null,
     systemAvailable: false,
     systemOpen: false,
     autoBuyReserve: 0,
@@ -503,6 +604,7 @@ function emptyView(): View {
     awayGained: '0',
     awayDuration: '',
     awayStage: '',
+    awayHole: '',
     message: '',
     saved: false,
   };
@@ -552,6 +654,8 @@ function createGame() {
   let sightsCache: { key: string; views: SightView[] } = { key: '', views: [] };
   /** Whether the view has stepped back to the star's planets. Not saved: a visit, not a place. */
   let systemOpen = false;
+  /** A neutron star let fall, until the collapse turns and it is a hole. */
+  let collapsing: { turnIn: number } | null = null;
   /** The current star's planets, kept until a fact they are worked out from changes. */
   let planetsCache: { key: string; planets: Planet[] } = { key: '', planets: [] };
 
@@ -589,6 +693,10 @@ function createGame() {
 
     const stageAfter = stageIndexFor(state.totalMassEver);
     view.awayStage = stageAfter > stageBefore ? stageAt(stageAfter).name : '';
+    view.awayHole =
+      report.holeBefore !== null && report.holeAfter !== null && report.holeAfter > report.holeBefore * 1.0001
+        ? `${formatSuns(report.holeBefore)} to ${formatSuns(report.holeAfter)}`
+        : '';
     // The dialog says it, so the banner does not need to as well.
     state.stageSeen = Math.max(state.stageSeen, stageAfter);
   }
@@ -648,7 +756,10 @@ function createGame() {
   /** The clouds on offer, each with a forecast. Computed once per choice, not per frame. */
   function offerViews(): CloudView[] {
     if (state.cloud) return [];
-    const key = `${state.skySeed}|${state.sky.length}|${Object.values(state.stardustLevels).join(',')}`;
+    // Whether a feeding is under way changes what can be chosen: nothing while it is, and the
+    // clouds again once it has finished or a neutron star is waiting at the limit.
+    const blocked = isFeeding(state) && !isHeld(state);
+    const key = `${state.skySeed}|${state.sky.length}|${Object.values(state.stardustLevels).join(',')}|${blocked}`;
     if (key === offersCache.key) return offersCache.views;
 
     const views = offersFor(state).map((cloud, index) => {
@@ -691,6 +802,98 @@ function createGame() {
     systemOpen = open;
     refreshField();
     refreshView();
+  }
+
+  // ---------------------------------------------------------------- the black hole
+
+  /** What the middle of the screen holds when no star is being made: a neutron star, a hole, or nothing. */
+  function holeInMiddle(): 'neutron' | 'hole' | null {
+    // A star just let go has the field to itself until its light has risen.
+    if (state.cloud !== null || state.playTime < releasingUntil) return null;
+    if (state.hole) return 'hole';
+    return state.feeding ? 'neutron' : null;
+  }
+
+  function feedingView(feeding: Feeding, suns: number): FeedingView {
+    const held = isHeld(state);
+    return {
+      name: feeding.name,
+      // Still a neutron star until it falls; after that it is the hole being fed.
+      first: feeding.kind === 'companion' && state.hole === null,
+      suns: formatSuns(suns),
+      to: formatSuns(grow(feeding.from, feeding.length, false).suns),
+      left: held ? '' : roughly(feeding.length - feeding.fed),
+      canRest: state.hole !== null,
+      star: feeding.star !== undefined ? (state.sky.find((star) => star.id === feeding.star)?.name ?? '') : '',
+    };
+  }
+
+  /** The feedings on offer, kept until something they are worked out from changes. */
+  let feedingOffersCache: { key: string; views: FeedingOfferView[] } = { key: '', views: [] };
+
+  function feedingOfferViews(): FeedingOfferView[] {
+    const key = [state.cloud === null, state.sky.length, state.hole?.feedings ?? -1, (holeSuns(state) ?? 0).toPrecision(5), isFeeding(state)].join('|');
+    if (key === feedingOffersCache.key) return feedingOffersCache.views;
+    const views = feedingOffers(state).map((offer, index) => ({
+      index,
+      name: offer.name,
+      length: offer.length,
+      to: formatSuns(offer.to),
+      reaches: offer.reaches ?? '',
+      first: offer.kind === 'companion',
+      star: offer.star !== undefined ? (state.sky.find((star) => star.id === offer.star)?.name ?? '') : '',
+    }));
+    feedingOffersCache = { key, views };
+    return views;
+  }
+
+  function holeView(hole: Hole, suns: number): HoleView {
+    const index = Math.max(0, holeClassFor(suns));
+    const here = HOLE_CLASSES[index];
+    return {
+      className: here?.name ?? 'Black Hole',
+      suns: formatSuns(suns),
+      analogue: here?.analogue ?? '',
+      blurb: here?.blurb ?? '',
+      star: state.sky.find((star) => star.id === hole.star)?.name ?? '',
+      born: new Date(hole.bornAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }),
+      mergers: hole.mergers,
+      fraction: classFraction(suns),
+      next: HOLE_CLASSES[index + 1]?.name ?? '',
+    };
+  }
+
+  /**
+   * Let the neutron star at the limit fall. First Light run backwards: a moment when someone
+   * is watching, and at once when nobody is. It never happens to an empty room on its own,
+   * because it only happens when asked.
+   */
+  function beginCollapse(): void {
+    if (!isHeld(state) || collapsing || pending || state.cloud !== null) return;
+    const watched = field !== null && !state.settings.reducedMotion && document.visibilityState === 'visible';
+    if (!watched) {
+      collapseTurn();
+      return;
+    }
+    collapsing = { turnIn: COLLAPSE_TURN };
+    view.moment = 'collapse';
+    view.momentPhase = 'gather';
+    momentTimer = 0;
+  }
+
+  /** The turn: it is a black hole, and the light coming back is bending round it. */
+  function collapseTurn(): void {
+    collapsing = null;
+    if (!letItFall(state, Date.now())) return;
+    refreshField();
+    const first = HOLE_CLASSES[0];
+    announcements.unshift({ eyebrow: 'Collapse', title: first?.name ?? 'Black Hole', body: first?.blurb ?? '' });
+    showNextAnnouncement();
+    save();
+    refreshView();
+    view.moment = 'collapse';
+    view.momentPhase = 'after';
+    momentTimer = MOMENT_AFTER_TURN;
   }
 
   // ---------------------------------------------------------------- moments
@@ -876,6 +1079,54 @@ function createGame() {
       view.captionNext = eta.finished ? `Finished ${eta.finished}` : 'Finishing';
     }
 
+    // --- the black hole --------------------------------------------------------------------
+    const middle = holeInMiddle();
+    const suns = holeSuns(state);
+    const held = isHeld(state);
+    const feeding = isFeeding(state);
+    view.held = held;
+    view.subject = cloud ? 'star' : (middle ?? 'none');
+    // Between stars is wherever a star can be chosen: with nothing under way, or with a neutron
+    // star waiting at the limit, which can wait through one.
+    view.choosing = cloud === null && (!feeding || held);
+    view.feeding = !cloud && feeding && state.feeding && suns !== null ? feedingView(state.feeding, suns) : null;
+    view.feedingOffers = view.choosing ? feedingOfferViews() : [];
+    view.hole = state.hole ? holeView(state.hole, suns ?? state.hole.suns) : null;
+
+    if (middle && suns !== null) {
+      // The caption speaks of what is in the middle, weighed in real suns.
+      view.mass = formatSuns(suns);
+      if (middle === 'neutron') {
+        view.stageName = 'Neutron Star';
+        view.accent = accentOf(stageAt(stageIndexById('neutronStar')).look.particle);
+        view.hairline = held ? 1 : classFraction(suns);
+        view.captionNext = held
+          ? 'At the limit. Let it fall when you like.'
+          : `At the limit ${roughly(secondsToReach(suns, TOV_LIMIT))}`;
+      } else {
+        const index = Math.max(0, holeClassFor(suns));
+        view.stageName = HOLE_CLASSES[index]?.name ?? 'Black Hole';
+        view.accent = accentOf(stageAt(stageIndexById('blackHole')).look.particle);
+        view.hairline = classFraction(suns);
+        const f = state.feeding;
+        if (feeding && f) {
+          const next = HOLE_CLASSES[index + 1];
+          const toNext = next ? secondsToReach(suns, next.from) : Infinity;
+          view.captionNext =
+            next && toNext <= f.length - f.fed
+              ? `${next.name} ${roughly(toNext)}`
+              : `${formatSuns(grow(f.from, f.length, false).suns)} when it has all fallen in`;
+        } else if (f && feedingDone(state)) {
+          view.captionNext = 'It has eaten everything it was given. Feed it again when you like.';
+        } else {
+          view.captionNext = 'Nothing is falling in. Feed it, or choose the next cloud, when you like.';
+        }
+      }
+    } else if (!cloud) {
+      const neutron = state.hole ? null : firstNeutronStar(state.sky);
+      if (neutron) view.captionNext = `Choose the next cloud, or feed ${neutron.name}'s neutron star, when you like.`;
+    }
+
     // Through a moment's gather the caption holds the stage being left, its line drawn full
     // and nothing said after it: the name changes at the turn, with the body.
     if (pending) {
@@ -924,6 +1175,7 @@ function createGame() {
           cloud: star.cloud,
           x: star.x,
           y: star.y,
+          fell: star.fell === true,
         };
       })
       .reverse();
@@ -1126,6 +1378,7 @@ function createGame() {
   function refreshField(): void {
     if (!field) return;
     noticePromotion();
+    if (refreshHoleField()) return;
     const rates = deriveRates(state);
     const shown = shownStage();
     const { look } = stageAt(shownStage());
@@ -1198,6 +1451,49 @@ function createGame() {
     refreshSound();
   }
 
+  /**
+   * With no star being made, the field shows what is in the middle instead: a neutron star fed
+   * by its companion, or the hole, fed or at rest. Returns false when there is neither.
+   */
+  function refreshHoleField(): boolean {
+    const middle = holeInMiddle();
+    if (!field || !middle) return false;
+    const look = stageAt(stageIndexById(middle === 'neutron' ? 'neutronStar' : 'blackHole')).look;
+    // Falling in while it is fed; nothing at all while it waits at the limit or at rest.
+    const flowing = isFeeding(state) && !isHeld(state);
+    field.setRates({
+      spawnRate: flowing ? (middle === 'neutron' ? NEUTRON_SPAWN : HOLE_SPAWN) : 0,
+      captureFraction: 0.92,
+      coreScale: look.scale,
+      coreColour: look.core,
+      particleColour: look.particle,
+      particleSize: look.particleSize,
+      particleCount: look.particleCount,
+      orbit: look.orbit,
+      drag: look.drag,
+      lifetime: look.lifetime,
+      width: look.width,
+      grain: look.grain,
+      tilt: look.tilt,
+      body: look.body,
+      budget: state.settings.particleBudget,
+      reducedMotion: state.settings.reducedMotion,
+      density: flowing ? 1 : 0,
+      present: true,
+      moons: 0,
+      rings: false,
+      sea: 0,
+      arid: 0,
+      systemSeed: state.hole?.star ?? state.feeding?.star ?? 1,
+      // As far back as the camera stands: the hole is the top of everything.
+      ladder: SUMMIT_STAGE,
+    });
+    systemOpen = false;
+    field.setSystem(false, []);
+    refreshSound();
+    return true;
+  }
+
   /** How far up the ladder a mass is: the stage's index plus how far towards the next. */
   function ladderOf(mass: GameState['totalMassEver']): number {
     const progress = stageProgress(mass);
@@ -1207,9 +1503,10 @@ function createGame() {
   /** The drone follows what is in the middle of the screen, and all but stops between stars. */
   function refreshSound(): void {
     if (!ambience) return;
-    const stage = shownStage();
+    const middle = holeInMiddle();
+    const stage = middle ? stageIndexById(middle === 'neutron' ? 'neutronStar' : 'blackHole') : shownStage();
     const body = stageAt(stage).look.body;
-    ambience.setState({ stage, luminous: body === 'star' || body === 'ember', present: state.cloud !== null });
+    ambience.setState({ stage, luminous: body === 'star' || body === 'ember', present: state.cloud !== null || middle !== null });
   }
 
   /** The stars you have made, as the renderer draws them. */
@@ -1248,7 +1545,7 @@ function createGame() {
    */
   function watchSights(dt: number): void {
     if (!field || document.visibilityState !== 'visible') return;
-    if (pending || view.moment !== '' || state.playTime < releasingUntil) return;
+    if (pending || collapsing || view.moment !== '' || state.playTime < releasingUntil) return;
     // Out among the planets the field is not on screen, so nothing can be seen happening in it.
     if (systemOpen) return;
     watched += dt;
@@ -1332,7 +1629,10 @@ function createGame() {
     // two agree on when a turn comes even on a renderer drawing a frame a second.
     const dt = Math.max(0, Math.min(gap, 1));
 
-    if (pending) {
+    if (collapsing) {
+      collapsing.turnIn -= dt;
+      if (collapsing.turnIn <= 0) collapseTurn();
+    } else if (pending) {
       pending.turnIn -= dt;
       if (pending.turnIn <= 0) turn(pending.kind, pending.from, pending.to);
     } else if (momentTimer > 0) {
@@ -1488,6 +1788,13 @@ function createGame() {
         title: done.star.name,
         body: `${stageAt(safeStageIndex(done.star.stage)).name}. It leaves ${FATE_WORDS[done.fate]}. ${formatStardust(paid)} stardust${done.discovery ? ', for a discovery among it' : ''}.`,
       });
+      if (done.fell && state.hole) {
+        announcements.splice(1, 0, {
+          eyebrow: 'Its neutron star',
+          title: 'Fell into your black hole',
+          body: `It is ${formatSuns(state.hole.suns)} now. The rest left as a ripple in space.`,
+        });
+      }
       showNextAnnouncement();
       save();
       refreshView();
@@ -1509,8 +1816,32 @@ function createGame() {
 
     /** Begin the next star from one of the clouds on offer. */
     chooseCloud(index: number): void {
+      if (collapsing) return;
       if (!chooseCloud(state, index)) return;
       refreshScene();
+      save();
+      refreshView();
+      refreshField();
+    },
+
+    /** Feed the hole, or the neutron star First Dark is made from. */
+    chooseFeeding(index: number): void {
+      if (collapsing) return;
+      if (!chooseFeeding(state, index)) return;
+      save();
+      refreshView();
+      refreshField();
+    },
+
+    /** Let the neutron star at the limit fall. */
+    letItFall(): void {
+      beginCollapse();
+      refreshView();
+    },
+
+    /** Stop a feeding early. The hole keeps what has fallen in. */
+    restHole(): void {
+      if (!restHole(state)) return;
       save();
       refreshView();
       refreshField();

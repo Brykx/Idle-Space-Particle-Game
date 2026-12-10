@@ -419,6 +419,7 @@ export function deserialize(raw: unknown, now = Date.now()): GameState {
       purchases: Math.max(0, Math.floor(asFiniteNumber(stats.purchases, 0))),
       longestAway: Math.max(0, asFiniteNumber(stats.longestAway, 0)),
       exports: Math.max(0, Math.floor(asFiniteNumber(stats.exports, 0))),
+      futuresWatched: Math.max(0, Math.floor(asFiniteNumber(stats.futuresWatched, 0))),
     },
     sights: asSightLog(blob.sights),
     hole,

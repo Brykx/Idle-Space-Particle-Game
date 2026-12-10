@@ -59,7 +59,7 @@ export const HOLE_CLASSES: readonly HoleClass[] = [
     name: 'Black Hole',
     from: TOV_LIMIT,
     hours: 6,
-    analogue: 'the TOV limit',
+    analogue: "GW170817's remnant, 2.7 suns",
     blurb: 'Past the Tolman-Oppenheimer-Volkoff limit, nothing holds. Not even light leaves.',
   },
   {

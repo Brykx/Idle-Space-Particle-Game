@@ -6,6 +6,11 @@
   // Two steps, and the second says what it will take rather than "Are you sure?". The point
   // of this screen is that the player understands the trade before making it.
   let armed = $state(false);
+  let falling = $state(false);
+  let resting = $state(false);
+
+  /** "A dense core" -> "a dense core", for the middle of a sentence. Names stay as they are. */
+  const lower = (name: string): string => (/^(A|An|Two) /.test(name) ? name[0]!.toLowerCase() + name.slice(1) : name);
 
   /** "an Orange Dwarf", "a Blue Giant". */
   const a = (name: string): string => `${/^[aeiou]/i.test(name) ? 'an' : 'a'} ${name}`;
@@ -27,6 +32,30 @@
 <section class="sky-panel" data-testid="sky">
   {#if view.choosing}
     <div class="choose" data-testid="choose">
+      {#if view.held && view.feeding}
+        <!-- First Dark: the moment is the player's to start, and nothing is lost by waiting. -->
+        <div class="limit" data-testid="held">
+          <h2>At the limit</h2>
+          <p class="state">
+            {view.feeding.star}'s neutron star is {view.feeding.suns}, held up only by its spin. Past
+            this, nothing holds.
+          </p>
+          {#if falling && view.moment !== 'collapse'}
+            <p class="cost">
+              Everything near it goes dark for a while. When the light comes back, it will be
+              bending round a black hole.
+            </p>
+            <div class="actions">
+              <button class="go" data-testid="let-it-fall" onclick={() => { game.letItFall(); falling = false; }}>Let it fall</button>
+              <button class="cancel" onclick={() => (falling = false)}>Not yet</button>
+            </div>
+          {:else if view.moment !== 'collapse'}
+            <button class="arm" data-testid="arm-fall" onclick={() => (falling = true)}>Let it fall…</button>
+            <p class="hint">It can wait through a star or two, if you would rather make one first.</p>
+          {/if}
+        </div>
+      {/if}
+
       <h2>Choose the next cloud</h2>
       <p class="hint">Nothing happens until you do, and nothing is lost by waiting.</p>
       <ul class="offers">
@@ -47,6 +76,54 @@
           </li>
         {/each}
       </ul>
+
+      {#if view.feedingOffers.length > 0}
+        {@const firstOffer = view.feedingOffers[0]}
+        <h2>{firstOffer?.first ? `Or feed ${firstOffer.star}'s neutron star` : 'Or feed the black hole'}</h2>
+        <ul class="offers feedings">
+          {#each view.feedingOffers as offer (offer.index)}
+            <li>
+              <button class="offer feeding" data-testid="feeding-offer" onclick={() => game.chooseFeeding(offer.index)}>
+                <span class="cloud-name">{offer.name}</span>
+                <span class="ceiling">{offer.length}</span>
+                <span class="trait">
+                  {#if offer.first}
+                    What its supernova left: a star's core, the size of a city. Fed past 2.3 suns, nothing holds it up.
+                  {:else if offer.reaches}
+                    Enough to take it past {offer.reaches}.
+                  {:else}
+                    It changes nothing but the hole.
+                  {/if}
+                </span>
+                <span class="facts"><span>to about {offer.to}</span></span>
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </div>
+  {:else if view.feeding}
+    <div class="current feeding-now" data-testid="feeding-now">
+      <p class="cloud">
+        {view.feeding.first ? `${view.feeding.star}'s neutron star` : 'Your black hole'}
+        <span class="dim">· fed by {lower(view.feeding.name)}</span>
+      </p>
+      <p class="state">
+        It is {view.feeding.suns} now, and will be about {view.feeding.to} when everything has fallen in{view.feeding.left ? `, ${view.feeding.left}` : ''}.
+      </p>
+      {#if view.feeding.canRest}
+        {#if resting}
+          <p class="cost">It keeps everything that has fallen in so far. The rest of the feeding goes.</p>
+          <div class="actions">
+            <button class="go" data-testid="rest" onclick={() => { game.restHole(); resting = false; }}>Let it rest</button>
+            <button class="cancel" onclick={() => (resting = false)}>Not yet</button>
+          </div>
+        {:else}
+          <button class="arm" data-testid="arm-rest" onclick={() => (resting = true)}>Let it rest…</button>
+        {/if}
+      {:else}
+        <p class="hint">At 2.3 suns it will wait for you, held up by its spin.</p>
+      {/if}
     </div>
   {:else}
     <div class="current" class:ready={view.canRelease} data-testid="current">
@@ -107,6 +184,27 @@
       </div>
     </div>
 
+    {#if view.hole}
+      <div class="hole" data-testid="hole">
+        <h2>Your black hole</h2>
+        <p class="hole-name">{view.hole.className} <span class="num">· {view.hole.suns}</span></p>
+        <p class="blurb">{view.hole.blurb}</p>
+        <p class="detail">
+          Made from {view.hole.star}'s neutron star on {view.hole.born}.{#if view.hole.mergers > 0}
+            {view.hole.mergers === 1 ? ' One more neutron star has' : ` ${view.hole.mergers} more neutron stars have`} fallen in since.{/if}
+          About as heavy as {view.hole.analogue}.
+        </p>
+        {#if view.hole.next}
+          <div class="hairline" aria-hidden="true">
+            <div class="drawn" style="width: {(view.hole.fraction * 100).toFixed(2)}%"></div>
+          </div>
+          <p class="detail">Towards {view.hole.next}. It grows only while it is fed.</p>
+        {:else}
+          <p class="detail">At the end of its ladder, nothing more can fall in fast enough to feed it.</p>
+        {/if}
+      </div>
+    {/if}
+
     <h2>What the sky remembers</h2>
     <div class="tree">
       {#each view.stardustUpgrades as up (up.id)}
@@ -148,6 +246,9 @@
               </span>
               {#if star.system}
                 <span class="detail system">{star.system}</span>
+              {/if}
+              {#if star.fell}
+                <span class="detail system">Its neutron star fell into your black hole.</span>
               {/if}
             </div>
           </li>
@@ -195,6 +296,58 @@
 
   .current.ready {
     border-color: rgba(255, 236, 200, 0.45);
+  }
+
+  /* A neutron star at the limit: the one moment in the game that waits to be asked for. */
+  .limit {
+    margin-bottom: 0.6rem;
+    border: 1px solid rgba(214, 196, 255, 0.4);
+    border-radius: 10px;
+    padding: 0.6rem 0.7rem;
+    background: rgba(12, 10, 26, 0.6);
+  }
+
+  .feedings .offer {
+    border-style: dashed;
+  }
+
+  .hole {
+    display: grid;
+    gap: 0.25rem;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 0.6rem 0.7rem;
+    background: radial-gradient(circle at 12% 30%, rgba(255, 196, 120, 0.08), transparent 55%), rgba(4, 5, 10, 0.7);
+  }
+
+  .hole h2 {
+    margin: 0;
+  }
+
+  .hole-name {
+    margin: 0;
+    font-size: 0.95rem;
+  }
+
+  .hole-name .num {
+    font-size: 0.8rem;
+    opacity: 0.7;
+  }
+
+  .hole .blurb,
+  .hole .detail {
+    margin: 0;
+  }
+
+  .hole .hairline {
+    margin: 0.3rem 0 0.1rem;
+    height: 1px;
+    background: rgba(200, 215, 255, 0.14);
+  }
+
+  .hole .drawn {
+    height: 100%;
+    background: rgba(255, 214, 160, 0.8);
   }
 
   .cloud {

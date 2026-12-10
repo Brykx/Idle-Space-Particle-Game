@@ -30,6 +30,8 @@ export interface Stats {
   /** Longest single absence, in seconds. Achievements read it; nothing else does. */
   longestAway: number;
   exports: number;
+  /** Times the far future of your sky has been watched to its end. */
+  futuresWatched: number;
 }
 
 export interface GameState {
@@ -162,6 +164,7 @@ export function initialState(now = Date.now()): GameState {
       purchases: 0,
       longestAway: 0,
       exports: 0,
+      futuresWatched: 0,
     },
     sights: {},
     hole: null,

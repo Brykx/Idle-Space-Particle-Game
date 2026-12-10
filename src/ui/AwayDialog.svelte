@@ -25,8 +25,13 @@
 
     <p class="duration">{view.awayDuration} of drift</p>
 
-    <p class="gained num">+{view.awayGained}</p>
-    <p class="unit">mass accreted</p>
+    {#if view.awayHole}
+      <p class="gained num">{view.awayHole}</p>
+      <p class="unit">fell into your black hole</p>
+    {:else}
+      <p class="gained num">+{view.awayGained}</p>
+      <p class="unit">mass accreted</p>
+    {/if}
 
     {#if view.awayStage}
       <p class="promoted">You are now a <strong>{view.awayStage}</strong>.</p>
