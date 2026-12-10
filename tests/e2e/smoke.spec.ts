@@ -958,6 +958,113 @@ test.describe('its planets', () => {
   });
 });
 
+test.describe('the black hole', () => {
+  const HERON = {
+    id: 1,
+    name: 'Heron',
+    stage: 'blueGiant',
+    orders: 20,
+    completed: true,
+    stardust: 300,
+    seconds: 9000,
+    releasedAt: Date.UTC(2026, 10, 2),
+    cloud: 'Heron Reach',
+    hue: 220,
+    trait: 'quiet',
+    x: 0.4,
+    y: 0.3,
+  };
+  /** A neutron star fed by its companion to just past the limit, waiting to be let fall. */
+  const AT_LIMIT = { kind: 'companion', name: "Heron's companion", from: 1.4, fed: 1800, length: 10_800, startedAt: 0, star: 1 };
+  const HOLE = { suns: 4, bornAt: Date.UTC(2026, 10, 3), star: 1, mergers: 0, fed: 10_800, feedings: 1 };
+
+  test('is offered from a neutron star in your sky, and fed', async ({ page }) => {
+    await seedSave(page, { version: 6, mass: '0', totalMassEver: '0', cloud: null, sky: [HERON] });
+    await page.goto('/');
+    await expect(page.locator('.next')).toContainText("feed Heron's neutron star");
+    await page.getByTestId('caption-choose').click();
+    await expect(page.getByTestId('feeding-offer')).toHaveCount(1);
+    await page.getByTestId('feeding-offer').click();
+    await expect(page.locator('.stage-name')).toHaveText('Neutron Star');
+    await expect(page.locator('.mass')).toContainText('suns');
+    await expect(page.getByTestId('feeding-now')).toContainText("Heron's neutron star");
+  });
+
+  test('waits at the limit, falls when asked, and stays', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    await seedSave(page, { version: 6, mass: '0', totalMassEver: '0', cloud: null, sky: [HERON], feeding: AT_LIMIT });
+    await page.goto('/');
+    await expect(page.locator('.next')).toHaveText('At the limit. Let it fall when you like.');
+    await page.getByTestId('caption-fall').click();
+    await page.getByTestId('arm-fall').click();
+    await page.getByTestId('let-it-fall').click();
+    await expect(page.locator('main.app')).toHaveAttribute('data-moment', 'collapse');
+    // Seventeen seconds of it, on a renderer that may draw a frame a second.
+    await expect(page.locator('.stage-name')).toHaveText('Black Hole', { timeout: 45_000 });
+    await expect(page.getByTestId('hole')).toContainText("Made from Heron's neutron star");
+
+    // A new page rather than a reload, which would run the seed's init script again.
+    const again = await page.context().newPage();
+    await again.goto('/');
+    await expect(again.locator('.stage-name')).toHaveText('Black Hole');
+    await again.close();
+    expect(errors, 'nothing thrown while it fell').toEqual([]);
+  });
+
+  test('with reduced motion, falls at once', async ({ page }) => {
+    await seedSave(page, {
+      version: 6,
+      mass: '0',
+      totalMassEver: '0',
+      cloud: null,
+      sky: [HERON],
+      feeding: AT_LIMIT,
+      settings: { reducedMotion: true },
+    });
+    await page.goto('/');
+    await page.getByTestId('caption-fall').click();
+    await page.getByTestId('arm-fall').click();
+    await page.getByTestId('let-it-fall').click();
+    await expect(page.locator('.stage-name')).toHaveText('Black Hole', { timeout: 5000 });
+  });
+
+  test('between stars, is fed what you choose, and can be let rest', async ({ page }) => {
+    await seedSave(page, { version: 6, mass: '0', totalMassEver: '0', cloud: null, sky: [HERON], hole: HOLE });
+    await page.goto('/');
+    await expect(page.locator('.stage-name')).toHaveText('Black Hole');
+    await expect(page.locator('.next')).toContainText('Nothing is falling in');
+    await page.getByTestId('caption-choose').click();
+    await expect(page.getByTestId('feeding-offer')).toHaveCount(3);
+    await expect(page.getByTestId('offer').first()).toBeVisible();
+    await page.getByTestId('feeding-offer').first().click();
+    await expect(page.getByTestId('feeding-now')).toContainText('Your black hole');
+    await expect(page.locator('.next')).toContainText(/when it has all fallen in|Stellar/);
+    await page.getByTestId('arm-rest').click();
+    await page.getByTestId('rest').click();
+    await expect(page.getByTestId('feeding-offer')).toHaveCount(3);
+  });
+
+  test('takes in the neutron star of a supernova let go', async ({ page }) => {
+    await seedSave(page, {
+      version: 6,
+      mass: '3e30',
+      totalMassEver: '3e30',
+      rebasedStage: 14,
+      stageSeen: 14,
+      cloud: { seed: 9, name: 'Kestrel Reach', ceiling: 'blueGiant', pace: 1, trait: 'quiet', hue: 230 },
+      sky: [HERON],
+      hole: HOLE,
+    });
+    await page.goto('/');
+    await openSheet(page, 'Sky');
+    await page.getByTestId('arm-release').click();
+    await page.getByTestId('release').click();
+    await expect(page.locator('.whisper .title')).toHaveText('Fell into your black hole', { timeout: 20_000 });
+    await expect(page.getByTestId('hole')).toContainText('5.3 suns');
+  });
+});
+
 test.describe('the interface recedes', () => {
   test('dims when you stop moving, and comes back when you move', async ({ page }) => {
     await page.goto('/');
