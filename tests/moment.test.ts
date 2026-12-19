@@ -269,3 +269,134 @@ describe('the signatures', () => {
     }
   });
 });
+
+describe('First Dark', () => {
+  const turnAt = turnDelay('collapse');
+  const frames = play('collapse', 30);
+  const live = frames.filter(({ f }) => f !== QUIET);
+
+  it('turns at seventeen seconds, as the game times it', () => {
+    expect(turnAt).toBe(17);
+    const moment = new Moment('collapse');
+    moment.advance(16.9);
+    expect(moment.turned).toBe(false);
+    moment.advance(0.2);
+    expect(moment.turned).toBe(true);
+  });
+
+  it('stills the field and slows the beams through the gather, then freezes it until the turn', () => {
+    expect(at(frames, 0.05).speed).toBeGreaterThan(0.95);
+    expect(at(frames, 3.9).speed).toBeLessThan(0.4);
+    expect(at(frames, 3.9).beams).toBeLessThan(0.3);
+    for (const { t, f } of frames) if (t > 8.05 && t < turnAt - FRAME) expect(f.speed).toBe(0);
+    // And lets it go again after the turn.
+    expect(at(frames, turnAt + 4).speed).toBeGreaterThan(0.99);
+  });
+
+  it('goes out without a flash: the star dims to an ember and reddens, and nothing brightens', () => {
+    for (const { f } of frames) {
+      expect(f.spark).toBe(0);
+      expect(f.flare).toBe(0);
+      expect(f.bodyGlow).toBe(0);
+      expect(f.front).toBeNull();
+    }
+    let last = 1;
+    for (const { t, f } of frames) {
+      if (t < 4 || t > 8) continue;
+      expect(f.bodyLevel).toBeLessThanOrEqual(last + 1e-9);
+      last = f.bodyLevel;
+    }
+    expect(at(frames, 7.95).bodyLevel).toBeLessThan(0.025);
+    expect(at(frames, 7.95).redden).toBeGreaterThan(0.95);
+  });
+
+  it('is dark, all of it, but for one faint ember that never looks frozen', () => {
+    const dark = frames.filter(({ t }) => t > 8.6 && t < 13);
+    for (const { f } of dark) {
+      expect(f.dim).toBe(1);
+      expect(f.bodyLevel).toBeGreaterThan(0.005);
+      expect(f.bodyLevel).toBeLessThan(0.03);
+    }
+    const levels = dark.map(({ f }) => f.bodyLevel);
+    expect(Math.max(...levels) - Math.min(...levels)).toBeGreaterThan(0.005);
+    // And the ember has gone before the turn.
+    expect(at(frames, turnAt - 0.5).bodyLevel).toBe(0);
+  });
+
+  it('brings the sky back bent: the shadow grows in the dark, and the lens from weak to full', () => {
+    for (const { f } of frames) if (f.shadow !== null && f.shadow > 0 && f.shadow < 1) expect(f.dim).toBe(1);
+    expect(at(frames, 2).lens).toBeCloseTo(0.6, 6);
+    expect(at(frames, 13.4).lens).toBeCloseTo(0.6, 6);
+    expect(at(frames, 16.6).lens).toBeCloseTo(4.5, 6);
+    let lens = 0;
+    for (const { f } of live) {
+      expect(f.lens as number).toBeGreaterThanOrEqual(lens - 1e-9);
+      lens = f.lens as number;
+    }
+    expect(at(frames, 15.6).dim).toBeLessThan(0.01);
+  });
+
+  it('at the turn the photon ring catches and the shadow rings down, two cycles each a quarter of the last', () => {
+    expect(at(frames, turnAt + 0.3).ring).toBeGreaterThan(1.3);
+    expect(at(frames, turnAt + 5).ring).toBeCloseTo(1, 1);
+    const strains = live.filter(({ t }) => t >= turnAt).map(({ t, f }) => ({ t: t - turnAt, h: f.strain }));
+    // Peaks of the same sign, a cycle apart.
+    const peak = (from: number, to: number): number => Math.max(...strains.filter(({ t }) => t >= from && t < to).map(({ h }) => h));
+    const first = peak(0, 0.7);
+    const second = peak(1.4, 2.1);
+    expect(first).toBeGreaterThan(0.05);
+    expect(second / first).toBeGreaterThan(0.2);
+    expect(second / first).toBeLessThan(0.3);
+    for (const { t, h } of strains) if (t > 2.85) expect(h).toBe(0);
+    for (const { t, f } of frames) if (t < turnAt) expect(f.strain).toBe(0);
+  });
+
+  it('lights the disc from the inside out over six seconds, with the neutron star gone for good', () => {
+    for (const { t, f } of frames) if (t < turnAt - FRAME) expect(f.disc).toBe(0);
+    let disc = 0;
+    for (const { t, f } of live) {
+      if (t < turnAt + FRAME) continue;
+      expect(f.disc).toBeGreaterThanOrEqual(disc);
+      disc = f.disc;
+      expect(f.previousLevel).toBe(0);
+    }
+    expect(at(frames, turnAt + 3).disc).toBeGreaterThan(0.3);
+    expect(at(frames, turnAt + 3).disc).toBeLessThan(0.7);
+    expect(at(frames, turnAt + 6.05).disc).toBe(1);
+  });
+
+  it('never produces a number the field cannot draw, and ends at rest', () => {
+    for (const { f } of frames) {
+      for (const value of [f.speed, f.dim, f.bodyLevel, f.previousLevel, f.blendRate, f.beams, f.redden, f.ring, f.disc, f.strain]) {
+        expect(Number.isFinite(value)).toBe(true);
+      }
+      expect(f.speed).toBeGreaterThanOrEqual(0);
+      expect(f.speed).toBeLessThanOrEqual(1);
+      expect(f.dim).toBeGreaterThanOrEqual(0);
+      expect(f.dim).toBeLessThanOrEqual(1);
+    }
+    expect(frames.at(-1)?.f).toEqual(QUIET);
+    // The last frame of the moment is the hole at rest, so nothing jumps when it lets go.
+    const last = live.at(-1)?.f as MomentFrame;
+    expect(last.lens).toBeCloseTo(4.5, 6);
+    expect(last.disc).toBe(1);
+    expect(last.ring).toBeCloseTo(1, 2);
+    expect(last.speed).toBe(1);
+  });
+
+  it('leaves the other moments exactly as they were', () => {
+    for (const kind of KINDS) {
+      for (const { f } of play(kind)) {
+        expect(f.lens).toBeNull();
+        expect(f.shadow).toBeNull();
+        expect(f.beams).toBe(1);
+        expect(f.redden).toBe(0);
+        expect(f.ring).toBe(1);
+        expect(f.strain).toBe(0);
+        expect(f.disc).toBe(1);
+      }
+    }
+    expect(signatureFor('remnant', 'hole')).toBeNull();
+    expect(new Moment('collapse', 'sweep').signature).toBeNull();
+  });
+});

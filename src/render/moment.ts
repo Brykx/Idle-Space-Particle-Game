@@ -214,8 +214,8 @@ export const FULL_LENS = 4.5;
  * The ringdown: two cycles of a hole's l = 2 ring, each a quarter of the last (its real damping,
  * near enough), slowed to something that can be watched.
  */
-const RING_PERIOD = 1.15;
-const RING_STRAIN = 0.07;
+const RING_PERIOD = 1.4;
+const RING_STRAIN = 0.11;
 const RING_CYCLES = 2;
 
 const ease = (t: number) => {

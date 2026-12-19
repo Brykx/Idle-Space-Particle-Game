@@ -481,10 +481,10 @@ export const STAGES: Stage[] = [
     // the shadow's (the disc reaches three times further), and the tilt puts the inclination at 74
     // degrees, where the far side of the disc lifts clear over the shadow.
     look: { body: 'hole', core: 0x1a1626, particle: 0xffbe78, scale: 0.21,
-      particleSize: 0.9,
-      particleCount: 1.6,
-      orbit: [0.3, 0.55],
-      drag: 0.6,
+      particleSize: 1.3,
+      particleCount: 1.0,
+      orbit: [0.55, 0.8],
+      drag: 0.25,
       lifetime: 10,
       width: 0.8,
       grain: 'grit',
