@@ -1,4 +1,4 @@
-import type { BodyKind } from '../sim/stages';
+import { STAGES, type BodyKind } from '../sim/stages';
 
 /**
  * The GLSL that makes each stage an object rather than a picture of one.
@@ -21,6 +21,42 @@ import type { BodyKind } from '../sim/stages';
  * looking away and back, nothing flickers, nothing is fully saturated, and every edge is soft
  * except the two the physics insists on: a black hole's shadow and its photon ring.
  */
+
+/**
+ * A black hole's disc, in M (G = c = 1): from the innermost stable orbit at 6 M out to here. Seen
+ * from the side its edge is about 3.1 shadow radii out, which is where the field takes in what
+ * falls into a hole.
+ */
+export const DISC_OUTER_M = 16;
+/** The disc's outer edge in shadow radii, √27 M each. */
+export const DISC_EDGE = DISC_OUTER_M / Math.sqrt(27);
+/** Half-width of the hole's quad, in shadow radii: room for the disc and its lifted far side. */
+export const HOLE_EXTENT = 3.8;
+/** Novikov-Thorne's temperature profile at its peak, r = 49/6 M, for normalising it to 1 there. */
+const NT_PEAK = Math.pow(49 / 6, -0.75) * Math.pow(1 / 7, 0.25);
+
+/**
+ * The temperatures the game's class colours stand for, M to O, and one cooler stop below them for
+ * the far side of a heavy hole's disc, shifted redder than any star you can make.
+ */
+const CLASS_KELVIN = [3200, 4500, 5800, 6800, 9200, 16000, 32000];
+const BELOW_M: [number, number] = [2000, 0xff4a1c];
+
+/** GLSL for the colour of something at a temperature, in the game's own class colours. */
+function classColourGlsl(): string {
+  const classes = STAGES.filter((stage) => stage.spectral !== undefined).map((stage) => stage.look.core);
+  const stops: Array<[number, number]> = [BELOW_M, ...classes.map((colour, i): [number, number] => [CLASS_KELVIN[i] ?? 32000, colour])];
+  const rgb = (c: number): string =>
+    `vec3(${glslFloat(((c >> 16) & 0xff) / 255)}, ${glslFloat(((c >> 8) & 0xff) / 255)}, ${glslFloat((c & 0xff) / 255)})`;
+  const lines = [`vec3 classColour(float kelvin) {`, `  float l = log(max(kelvin, 1.0));`, `  vec3 c = ${rgb(stops[0]![1])};`];
+  for (let i = 1; i < stops.length; i++) {
+    const from = Math.log(stops[i - 1]![0]);
+    const span = Math.log(stops[i]![0]) - from;
+    lines.push(`  c = mix(c, ${rgb(stops[i]![1])}, clamp((l - ${glslFloat(from)}) / ${glslFloat(span)}, 0.0, 1.0));`);
+  }
+  lines.push('  return c;', '}');
+  return lines.join('\n');
+}
 
 /** Upper-left and slightly towards the viewer. One light, for the whole ladder. */
 const LIGHT = 'vec3(-0.52, -0.58, 0.63)';
@@ -699,6 +735,11 @@ vec4 shade(vec2 p, float d) {
  * spin axis -- which is the entire reason a pulsar pulses rather than just shines.
  */
 const REMNANT = `
+/** Where the beams have swept to, in radians: the field turns it, faster as the star is fed. */
+uniform float uSpin;
+/** 0..1, how far its light has reddened as it goes out, at First Dark. */
+uniform float uRedden;
+
 vec4 shade(vec2 p, float d) {
   // The surface is not flat white: it runs up to white-hot at the centre and falls away, or
   // the whole body clips to a paper disc and the thing looks like a hole in the screen.
@@ -711,7 +752,7 @@ vec4 shade(vec2 p, float d) {
 
   // The real thing turns hundreds of times a second. Here it sweeps, because a strobe at
   // that rate would be unwatchable and would say less about what is happening.
-  float a = uTime * 0.30 + uSeed;
+  float a = uSpin + uSeed;
   vec2 axis = normalize(vec2(cos(a) * 0.94, -0.36));
   vec2 dir = d > 1e-4 ? p / d : vec2(0.0, 1.0);
   float beam = pow(smoothstep(0.87, 1.0, abs(dot(dir, axis))), 3.0) * exp(-d * 1.0) * 0.85;
@@ -720,7 +761,13 @@ vec4 shade(vec2 p, float d) {
 
   float torus = exp(-abs(d - 0.72) * 7.0) * 0.15;
 
+  // Collapsing, its light leaves more slowly every instant, redder and fainter, and the beams go
+  // with its spin.
+  beam *= 1.0 - uRedden;
+  torus *= 1.0 - 0.7 * uRedden;
+
   vec3 white = mix(uTint, vec3(0.88, 0.94, 1.0), 0.80);
+  white = mix(white, vec3(1.0, 0.27, 0.09), uRedden);
   vec3 col = white * (core + halo + glow * 0.55 + beam + torus);
   col += uFlash * 0.50 * white;
   return vec4(col, clamp(edge + halo + glow * 0.5 + beam * 0.8 + torus, 0.0, 1.0));
@@ -728,46 +775,195 @@ vec4 shade(vec2 p, float d) {
 `;
 
 /**
- * A black hole, seen from a shallow angle.
+ * A black hole, drawn entirely as what it does to light: Luminet's 1979 picture, not
+ * Interstellar's (which took out the Doppler asymmetry on purpose) and not the EHT's false colour.
  *
- * The disc runs across the middle as an ellipse, and the far side of it is bent up over the
- * shadow and down under it, because light leaving the back of the disc curves round and
- * reaches you anyway. The near edge is brighter than the far edge: the side rotating towards
- * you is beamed. Inside it all is the shadow, which is not dark so much as absent, and the
- * photon ring at its edge -- light that went round and came back.
+ * The unit here is the shadow's radius, √27 GM/c², and everything else is in M (G = c = 1). For
+ * each point of the quad the shader asks where a ray through it, traced back past the hole, meets
+ * the plane of the disc:
+ *
+ * - **The primary image.** The ray meets the plane at an angle ψ from the line of sight, which the
+ *   point's place round the hole and the inclination decide; Beloborodov's bending relation,
+ *   1 - cos α = (1 - cos ψ)(1 - 2M/r), solved as a quadratic for r, says at what radius (within 1%
+ *   to ψ = 120°, 7% at 160°). The far side of the disc, behind the hole, needs the most bending, so
+ *   its image is lifted clear over the top of the shadow; the near side runs across in front of it.
+ * - **The underside.** A ray that grazes the shadow goes on round and meets the plane again on its
+ *   far face: a thin second image wrapped beneath and round the shadow (a fit, ~20%, invisible in a
+ *   band that thin).
+ * - **The photon ring**, a hairline just outside the shadow: light that went round before it left.
+ *
+ * The gas goes round at the Kepler rate, so the side coming towards you is shifted blue and
+ * brightened and the side going away reddened and dimmed: g = √(1 - 3M/r) / (1 - Ω λ). The disc's
+ * temperature is Novikov-Thorne's, seen at gT, in the game's own class colours; its brightness is
+ * (gT)^2.2 through 1 - exp(-kI), because the true g⁴ would make one side thirty times the other and
+ * the far side would simply vanish.
+ *
+ * Everything is returned premultiplied, (light, coverage), with its own `main`, so one normal-blended
+ * pass both glows and occludes: the shadow is opaque black, the disc covers what is behind it as
+ * much as it is lit, and the rings are light. The hole needs no occluder.
  */
 const HOLE = `
-vec4 shade(vec2 p, float d) {
-  const float SHADOW = 0.42;
-  const float SQUASH = 0.19;
+/** 0 quiet: a thin ring round the shadow and a faint disc, as the EHT saw. 1 fed: the disc lit. */
+uniform float uLevel;
+/** The hole's class on its own ladder, 0..6: a heavier hole's disc is cooler. */
+uniform float uClass;
+/** Which way the disc turns: +1 when its right side comes towards you, -1 the other way. */
+uniform float uSense;
+/** The cosine of the inclination: the field's own squash. */
+uniform float uSquash;
+/** 0..1, how far out from its inner edge the disc has lit. First Dark lights it inside out. */
+uniform float uLit;
+/** The photon ring's brightness: 1, and more for a moment as it catches. */
+uniform float uRing;
+/** The ringdown: stretches x and squeezes y, fading with distance, as the lens does. */
+uniform float uStrain;
 
-  float a = uTime * 0.05 + uSeed;
+const float SHADOW_M = ${glslFloat(Math.sqrt(27))};
+/** The innermost stable orbit, and the disc's outer edge. */
+const float R_IN = 6.0;
+const float R_OUT = ${glslFloat(DISC_OUTER_M)};
+const float NT_PEAK = ${glslFloat(NT_PEAK)};
+const float HALF_PI = 1.5707963;
+const float PI = 3.1415927;
+/** Radians a second at the inner edge: a turn in about forty seconds, slow enough to watch. */
+const float KEPLER = ${glslFloat((Math.PI * 2) / 40)};
+/** Each copy of the streaks lives this long, half of it overlapping the other. */
+const float STREAK_PERIOD = 44.0;
+/** The streaks' noise: 1.3 cycles round an orbit, 16 per e-fold of radius. */
+const float ROUND = ${glslFloat(1.3 / (Math.PI * 2))};
+const float ACROSS = 16.0;
 
-  // The flat disc in its own plane. Squashing y turns the circle into the ellipse you see
-  // from nearly edge on.
-  vec2 e = vec2(p.x, p.y / SQUASH);
-  float er = length(e);
-  float eang = atan(e.y, e.x);
-  float swirl = fbm2(vec3(cos(eang + er * 1.6) * 1.4, sin(eang + er * 1.6) * 1.4, a * 2.0));
+${classColourGlsl()}
 
-  float band = smoothstep(0.64, 0.84, er) * (1.0 - smoothstep(1.50, 2.30, er));
-  band *= 0.50 + swirl * 0.95;
-  // Doppler beaming, which is why one side of the ring is so much brighter than the other.
-  band *= 0.30 + 1.55 * smoothstep(-1.0, 1.0, cos(eang));
+/** Novikov-Thorne: a thin disc's temperature at r, as a fraction of its hottest (at 8.17 M). */
+float discTemperature(float r) {
+  if (r <= R_IN) return 0.0;
+  return pow(r, -0.75) * pow(1.0 - sqrt(R_IN / r), 0.25) / NT_PEAK;
+}
 
-  // The far side, lensed over the top and under the bottom.
-  float arc = exp(-abs(d - 0.78) * 12.0) * smoothstep(0.0, 0.32, abs(p.y)) * (0.5 + swirl * 0.7) * 0.5;
+float streak(float theta, float across, float seed) {
+  vec3 q = vec3(cos(theta) * ROUND, sin(theta) * ROUND, across) + vec3(seed * 7.13, seed * 3.71, seed * 1.37);
+  return noise(q) * 0.68 + noise(ROT * q * vec3(2.0, 2.0, 2.1) + vec3(3.7, 1.9, 0.0)) * 0.32;
+}
 
-  float ring = exp(-abs(d - SHADOW - 0.035) * 90.0) * 0.9;
+/**
+ * The streaks, carried round at the Kepler rate. Two copies half a period apart, each starting
+ * afresh while the other is at its strongest, so the pattern shears as a disc does and never
+ * winds itself up tight.
+ */
+float streaks(float theta, float r) {
+  float omega = uSense * KEPLER * pow(R_IN / r, 1.5);
+  float cycle = uTime / STREAK_PERIOD;
+  float a = fract(cycle);
+  float b = fract(cycle + 0.5);
+  float wa = 1.0 - abs(2.0 * a - 1.0);
+  float wb = 1.0 - wa;
+  float across = log(r) * ACROSS;
+  float na = streak(theta + omega * a * STREAK_PERIOD, across, mod(floor(cycle), 61.0));
+  float nb = streak(theta + omega * b * STREAK_PERIOD, across, mod(floor(cycle + 0.5), 61.0) + 0.5);
+  // Blended so the contrast holds steady through the crossfade rather than dipping halfway.
+  float n = ((na - 0.5) * wa + (nb - 0.5) * wb) / sqrt(wa * wa + wb * wb);
+  return clamp(0.5 + 1.25 * n, 0.0, 1.0);
+}
 
-  vec3 warm = mix(uTint, vec3(1.0, 0.86, 0.62), 0.55);
-  vec3 col = warm * (band * 0.8 + arc + ring * 1.4);
-  float alpha = clamp(band * 0.8 + arc + ring, 0.0, 1.0);
-  col += uFlash * 0.4 * warm * (1.0 - step(0.0, -alpha));
+/** How bright, for a temperature as a fraction of the peak: (gT)^2.2, through 1 - exp(-kI). */
+float exposure(float t, float scale) {
+  return 1.0 - exp(-1.7 * pow(max(t, 0.0), 2.2) * scale);
+}
 
-  // Nothing behind the shadow reaches you, so it is drawn opaque black rather than left out.
-  float shadow = disc(d, SHADOW);
-  return vec4(mix(col, vec3(0.0), shadow), max(alpha, shadow));
+/**
+ * The disc where a ray meets it, at radius r and azimuth theta in its own plane, as premultiplied
+ * light and coverage. \`lever\` is the photon's angular momentum about the disc's axis, which with
+ * the gas's own motion decides the Doppler shift; \`aa\` is how much r changes across a pixel.
+ */
+vec4 discAt(float r, float lever, float theta, float aa, float peak, float level) {
+  if (r < R_IN || r > R_OUT + aa + 0.5) return vec4(0.0);
+  float soft = max(aa, 0.05);
+  float edge = smoothstep(R_IN, R_IN + soft + 0.25, r) * (1.0 - smoothstep(R_OUT - 3.5, R_OUT + soft, r));
+  float lit = R_IN + (R_OUT + 2.0 - R_IN) * uLit;
+  edge *= 1.0 - smoothstep(lit - 1.6, lit, r);
+  if (edge <= 0.0) return vec4(0.0);
+  float g = sqrt(1.0 - 3.0 / r) / (1.0 - uSense * pow(r, -1.5) * lever);
+  float t = discTemperature(r) * g;
+  float grain = streaks(theta, r);
+  float bright = exposure(t, mix(0.05, 1.0, level) * mix(0.42, 1.38, grain));
+  vec3 light = classColour(t * peak) * bright;
+  // Fed, the disc is thick enough to hide the sky behind it; at rest there is almost nothing there.
+  float cover = edge * mix(0.07, 0.97, smoothstep(0.0, 0.7, level)) * mix(0.75, 1.0, grain);
+  return vec4(light * edge, cover);
+}
+
+vec4 shade(vec2 q, float dq) {
+  // The ringdown strains the whole picture; undo it, to find which point of the still one this is.
+  float s = uStrain / (1.0 + dq * dq / 9.0);
+  vec2 p = vec2(q.x / (1.0 + s), q.y / (1.0 - s));
+  float x = length(p);
+  float b = x * SHADOW_M;
+
+  float cosI = clamp(uSquash, 0.02, 1.0);
+  float sinI = sqrt(1.0 - cosI * cosI);
+  vec2 dir = x > 1e-5 ? p / x : vec2(0.0, 1.0);
+  float cosPhi = dir.x;
+  // Up the screen is towards the far side of the disc; Pixi's y runs down.
+  float sinPhi = -dir.y;
+  // Where the ray meets the plane of the disc: an angle psi from the line of sight.
+  float psi = HALF_PI + atan(sinPhi * sinI / cosI);
+  float cpsi = cos(psi);
+  float spsi = sin(psi);
+  // And the place it meets it at, as an azimuth in the disc's own plane, for the streaks.
+  float theta = atan(spsi * sinPhi * cosI - cpsi * sinI, spsi * cosPhi);
+  float lever = b * sinI * cosPhi;
+
+  float level = clamp(uLevel, 0.0, 1.0);
+  // The colour's peak: 6800 K for a young hole, cooling towards 4500 K as it grows, as M^-1/4 would.
+  float peak = 6800.0 * pow(4500.0 / 6800.0, clamp(uClass, 0.0, 6.0) / 6.0);
+
+  // The primary image: Beloborodov's relation, solved for r.
+  float c = 1.0 - cpsi;
+  float r1 = b * b / (c * c + sqrt(c * c * c * c + b * b * c * (2.0 - c)));
+  // The underside, where a ray that went on round meets the plane again.
+  float den = 0.774 - (x - 1.0) * exp(psi);
+  float r2 = x > 1.0 && den > 0.0 ? 3.03 / den : 1e4;
+  float aa1 = fwidth(r1);
+  float aa2 = min(fwidth(r2), 4.0);
+
+  // Inside the shadow only the near half of the disc lies between it and you; the rest is behind.
+  vec4 front = x >= 1.0 || psi < HALF_PI ? discAt(r1, lever, theta, aa1, peak, level) : vec4(0.0);
+  vec4 back = discAt(r2, lever, theta + PI, aa2, peak, level);
+
+  // The photon ring: a hairline, lit by the inner disc, Doppler and all.
+  float w = max(uEdge * 0.75, 0.004);
+  float hair = exp(-pow((x - 1.012) / w, 2.0));
+  float gRing = sqrt(0.5) / (1.0 - uSense * pow(6.0, -1.5) * 1.012 * SHADOW_M * sinI * cosPhi);
+  vec3 ring = classColour(gRing * peak) * exposure(gRing, mix(0.32, 1.0, level)) * hair * uRing;
+
+  // Quiet, what is left is what the EHT saw: hot thin gas at the edge of the shadow, piled up by
+  // the bending into a ring a few pixels wide, brighter on the side coming towards you.
+  float quiet = 1.0 - smoothstep(0.05, 0.85, level);
+  float gQuiet = sqrt(1.0 - 3.0 / 4.5) / (1.0 - uSense * pow(4.5, -1.5) * 1.05 * SHADOW_M * sinI * cosPhi);
+  float band = exp(-pow((x - 1.055) / (x < 1.055 ? 0.032 : 0.06), 2.0));
+  vec3 glow = classColour(gQuiet * peak) * exposure(pow(gQuiet, 0.75), 0.9) * band * quiet * min(uRing, 1.0);
+
+  back.rgb += (1.0 - back.a) * (ring + glow);
+  back.a += (1.0 - back.a) * min(1.0, 0.35 * hair * uRing);
+  // The shadow: nothing behind it reaches you, so it is drawn opaque black rather than left out.
+  float shadow = disc(x, 1.0);
+  back += (1.0 - back.a) * vec4(0.0, 0.0, 0.0, shadow);
+  return front + (1.0 - front.a) * back;
+}
+`;
+
+/**
+ * The hole's own `main`. Its shade is premultiplied already, and its light does not depend on its
+ * coverage: a faint disc that covers almost nothing still glows, and the usual `main` would throw
+ * it away with everything under 0.2% coverage.
+ */
+const HOLE_MAIN = `
+void main() {
+  vec2 p = (vUV * 2.0 - 1.0) * uExtent;
+  vec4 c = shade(p, length(p)) * uAlpha;
+  if (c.a <= 0.002 && max(c.r, max(c.g, c.b)) <= 0.002) discard;
+  finalColor = vec4(max(c.rgb, 0.0), clamp(c.a, 0.0, 1.0));
 }
 `;
 
@@ -881,9 +1077,17 @@ vec4 shade(vec2 p, float d) {
 export const WANDERER_FRAGMENT = PREAMBLE + WANDERER + MAIN;
 export const RING_FRAGMENT = PREAMBLE + RING + MAIN;
 
+/** A uniform a kind reads that the others do not, with its value at rest. */
+export interface ExtraUniform {
+  value: number;
+  type: 'f32';
+}
+
 export interface BodyShader {
   /** The whole fragment program for this kind. */
   fragment: string;
+  /** The uniforms only this kind reads, each at the value that leaves it as it is at rest. */
+  uniforms: Record<string, ExtraUniform>;
   /** Half-width of the quad, in body radii -- room for atmosphere, corona or a disc. */
   extent: number;
   /** Luminous kinds add their light to the scene; solid ones sit in front of it. */
@@ -892,15 +1096,23 @@ export interface BodyShader {
   seed: number;
 }
 
-function shader(surface: string, extent: number, blend: 'add' | 'normal', seed: number): BodyShader {
-  return { fragment: PREAMBLE + surface + MAIN, extent, blend, seed };
+function shader(
+  surface: string,
+  extent: number,
+  blend: 'add' | 'normal',
+  seed: number,
+  uniforms: Record<string, number> = {},
+  main = MAIN,
+): BodyShader {
+  const extra = Object.fromEntries(Object.entries(uniforms).map(([name, value]) => [name, { value, type: 'f32' as const }]));
+  return { fragment: PREAMBLE + surface + main, uniforms: extra, extent, blend, seed };
 }
 
 /**
  * The eight kinds.
  *
- * `hole` is normal-blended although it is the brightest thing on the ladder, because the one
- * thing it must be able to do is be darker than the space behind it, and additive light
+ * `hole` is normal-blended although its disc is the brightest thing on the ladder, because the
+ * one thing it must be able to do is be darker than the space behind it, and additive light
  * cannot subtract.
  */
 export const BODY_SHADERS: Record<BodyKind, BodyShader> = {
@@ -910,8 +1122,16 @@ export const BODY_SHADERS: Record<BodyKind, BodyShader> = {
   gas: shader(GAS, 1.25, 'normal', 2.6),
   ember: shader(EMBER, 1.35, 'add', 6.4),
   star: shader(STAR, 2.0, 'add', 3.8),
-  remnant: shader(REMNANT, 2.4, 'add', 8.2),
-  hole: shader(HOLE, 2.8, 'normal', 5.5),
+  remnant: shader(REMNANT, 2.4, 'add', 8.2, { uSpin: 0, uRedden: 0 }),
+  // The hole's radius is its shadow's, and the quad reaches out past the disc's lifted far side.
+  hole: shader(
+    HOLE,
+    HOLE_EXTENT,
+    'normal',
+    5.5,
+    { uLevel: 1, uClass: 0, uSense: 1, uSquash: 0.28, uLit: 1, uRing: 1, uStrain: 0 },
+    HOLE_MAIN,
+  ),
 };
 
 /**

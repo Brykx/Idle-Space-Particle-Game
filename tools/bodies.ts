@@ -1,5 +1,5 @@
 import { createField, type FieldRates } from '../src/render/Field';
-import { turnDelay } from '../src/render/moment';
+import { turnDelay, type MomentKind } from '../src/render/moment';
 import { IGNITION_STAGE, STAGES, type Stage } from '../src/sim/stages';
 import { planetsOf } from '../src/sim/planets';
 
@@ -38,6 +38,26 @@ import { planetsOf } from '../src/sim/planets';
  *                        stage. &giant=moons for five moons, a family round the first giant,
  *                        &world=desert for a desert sister world, &climbed=6 for a full system,
  *                        &form=4 for one more planet to form four seconds after that
+ *
+ * The black hole and the neutron star are drawn with the rates the game sends them (see
+ * `refreshHoleField`), and the sky behind them bent by the lens wherever the device can:
+ *
+ *   ?stage=blackHole     the hole, fed, its disc lit, the sky bent round it; &sky=40 to fill the
+ *                        sky with your stars, which is when the bending shows best
+ *   &feed=0.3            how much is falling in, 0..1: at 0 nothing falls and the hole is what the
+ *                        EHT saw, a thin ring round the shadow and a faint disc. Defaults to 1 at a
+ *                        hole and to 0 (today's sweep, things still falling) at a neutron star;
+ *                        ?stage=neutronStar&feed=0.5 quickens its beams
+ *   &class=4             the hole's class on its own ladder, 0..6, which cools its disc
+ *   &lens=0              no lens: the sky straight, as on a device without WebGL 2
+ *   &k=2                 the lens's strength in place of the body's (4.5 a hole, 0.6 a neutron star);
+ *                        &k=0 should land the bent sky exactly on the straight one
+ *   &reduced             reduced motion
+ *   ?stage=neutronStar&promote=blackHole
+ *                        First Dark: the neutron star let fall, after two seconds (&at= as above),
+ *                        turning at seventeen. With &reduced it is the game's two-second dissolve.
+ *                        `window.momentStart` is when it began, in page time, and
+ *                        `window.momentTurned` when it turned.
  */
 
 const parent = document.getElementById('field') as HTMLElement;
@@ -51,6 +71,8 @@ label.textContent = `${stage.name}  ·  ${stage.look.body}`;
 
 const params = new URLSearchParams(location.search);
 const field = await createField(parent, {
+  lens: params.get('lens') !== '0',
+  ...(params.has('k') ? { lensStrength: Number(params.get('k')) } : {}),
   // For scripted screenshots: when a released star reached its place, in page time.
   onArrive: () => ((window as unknown as { arrivedAt?: number }).arrivedAt = performance.now()),
   onSight: (kind) => {
@@ -76,13 +98,33 @@ function looked(base: FieldRates, look: Stage['look']): FieldRates {
   };
 }
 
+/**
+ * At a neutron star or a hole, what the game sends (`refreshHoleField`): a stream while it is fed,
+ * nothing at all at rest, and nearly everything that falls in caught. The hole is fed unless &feed
+ * says otherwise; a neutron star is shown with things falling and its beams at today's sweep.
+ */
+const fedBody = (look: Stage['look']): boolean => look.body === 'hole' || look.body === 'remnant';
+function feeding(look: Stage['look']): Partial<FieldRates> {
+  if (!fedBody(look)) return {};
+  const feed = Number(params.get('feed') ?? (look.body === 'hole' ? 1 : 0));
+  const falling = params.has('feed') ? feed > 0 : true;
+  return {
+    feed,
+    holeClass: Number(params.get('class') ?? 0),
+    spawnRate: falling ? Number(params.get('spawn') ?? (look.body === 'hole' ? 70 : 40)) : 0,
+    density: falling ? 1 : 0,
+    captureFraction: 0.92,
+  };
+}
+
+const reduced = params.has('reduced');
 const rates: FieldRates = looked(
   {
     spawnRate: Number(params.get('spawn') ?? 30),
     captureFraction: 0.45,
     coreScale: scale,
     budget: 1200,
-    reducedMotion: false,
+    reducedMotion: reduced,
     density: 1,
     present: true,
     moons: Number(params.get('moons') ?? 0),
@@ -95,6 +137,7 @@ const rates: FieldRates = looked(
   } as FieldRates,
   stage.look,
 );
+Object.assign(rates, feeding(stage.look));
 field.setRates(rates);
 
 const classes = STAGES.filter((s) => s.spectral);
@@ -144,22 +187,32 @@ if (other) {
 const promoteTo = STAGES.find((s) => s.id === params.get('promote'));
 if (promoteTo) {
   const ignition = stage.look.body === 'ember' && promoteTo.look.body === 'star';
-  const kind = ignition ? 'ignition' : params.has('brief') ? 'brief' : 'promotion';
+  // A neutron star let fall: First Dark. The game turns it at once, a dissolve, when motion is reduced.
+  const collapse = stage.look.body === 'remnant' && promoteTo.look.body === 'hole';
+  const kind: MomentKind = ignition ? 'ignition' : collapse ? 'collapse' : params.has('brief') ? 'brief' : 'promotion';
+  const turnTo = (): void => {
+    (window as unknown as { momentTurned?: number }).momentTurned = performance.now();
+    label.textContent = `${promoteTo.name}  ·  ${promoteTo.look.body}`;
+    // A star keeps its moons and loses its rings, as in the game.
+    const rings = promoteTo.look.body === 'star' ? false : rates.rings;
+    const ladder = STAGES.indexOf(promoteTo);
+    const next = looked({ ...rates, coreScale: promoteTo.look.scale, rings, ladder }, promoteTo.look);
+    // After First Dark the rest of the companion keeps falling in: the hole is fed.
+    field.setRates(collapse ? { ...next, feed: 1, spawnRate: 70, density: 1, captureFraction: 0.92 } : next);
+  };
   setTimeout(() => {
     // For scripted screenshots: when the moment began, in page time.
     (window as unknown as { momentStart?: number }).momentStart = performance.now();
+    if (collapse && reduced) {
+      turnTo();
+      return;
+    }
     field.promote({
       kind,
       colour: ignition ? promoteTo.look.core : promoteTo.look.particle,
       to: promoteTo.look.body,
     });
-    setTimeout(() => {
-      label.textContent = `${promoteTo.name}  ·  ${promoteTo.look.body}`;
-      // A star keeps its moons and loses its rings, as in the game.
-      const rings = promoteTo.look.body === 'star' ? false : rates.rings;
-      const ladder = STAGES.indexOf(promoteTo);
-      field.setRates(looked({ ...rates, coreScale: promoteTo.look.scale, rings, ladder }, promoteTo.look));
-    }, turnDelay(kind) * 1000);
+    setTimeout(turnTo, turnDelay(kind) * 1000);
   }, Number(params.get('at') ?? 2) * 1000);
 }
 

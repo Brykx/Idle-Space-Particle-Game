@@ -94,6 +94,12 @@ export interface SkyLayer {
    * however slowly the frames do.
    */
   frame(dt: number, reducedMotion: boolean, wallDt?: number): void;
+  /**
+   * Whether the last frame changed anything but the sky's slow turn: a star arriving or fading
+   * in, a nova, a merger. Whatever draws the sky into a texture (the lens round a black hole)
+   * draws it again every frame while this is true, and only now and then otherwise.
+   */
+  readonly busy: boolean;
 }
 
 interface Placed {
@@ -169,6 +175,8 @@ export function createSky(textures: { star: Texture; glow: Texture; ring: Textur
   const placed = new Map<number, Placed>();
   /** Where the background's faint stars are, in the turning frame: a nova is one of them. */
   let faint: Array<{ x: number; y: number }> = [];
+  /** Whether the last frame changed more than the turn. */
+  let busy = false;
 
   /**
    * How far out your stars may sit: the whole of the turning disc, as the background does.
@@ -512,6 +520,8 @@ export function createSky(textures: { star: Texture; glow: Texture; ring: Textur
 
     frame(dt: number, reducedMotion: boolean, wallDt = dt): void {
       view.rotation = reducedMotion ? 0 : ((Date.now() / 1000) % TURN_SECONDS) / TURN_SECONDS * Math.PI * 2;
+      // A nova or a merger that ends this frame still changed it.
+      const lit = nova !== null || merger !== null;
 
       // A star that has arrived without a welcome fades in; one still held stays dark.
       let changed = false;
@@ -612,6 +622,12 @@ export function createSky(textures: { star: Texture; glow: Texture; ring: Textur
         }
         if (t >= MERGER_END) endMerger();
       }
+
+      busy = changed || lit;
+    },
+
+    get busy(): boolean {
+      return busy;
     },
   };
 }
