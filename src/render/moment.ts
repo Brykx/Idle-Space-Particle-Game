@@ -18,6 +18,12 @@
  * round it, thickest at the limb, until it has swallowed the planet whole. **A change of
  * class**: a star's new temperature comes up from the middle of its disc and spreads outwards.
  *
+ * And one moment is the opposite of all of them. **First Dark**, the collapse: a neutron star fed
+ * past the limit is let fall, and it does not explode, it goes out. The field stills, the star
+ * reddens and dims without a flash, everything goes dark but one faint ember, and the sky comes
+ * back bent round a black disc. At the turn the photon ring catches, the shadow rings down like a
+ * struck bell, and the disc lights from the inside out.
+ *
  * This module is only the timeline: given the time since the moment began, what each part of
  * the field should be doing. The field draws it; the game decides when the new body is shown,
  * which is at `turnAt`, so the body and the wave arrive together.
@@ -25,7 +31,7 @@
 
 import type { BodyKind } from '../sim/stages';
 
-export type MomentKind = 'promotion' | 'brief' | 'ignition';
+export type MomentKind = 'promotion' | 'brief' | 'ignition' | 'collapse';
 
 export type Signature = 'rounding' | 'swallow' | 'sweep';
 
@@ -58,6 +64,9 @@ const TIMELINES: Record<MomentKind, Timeline> = {
   // First Light is allowed to take its time. It happens once a run, and it is the run's
   // middle: the moment the thing you are making becomes a star.
   ignition: { turnAt: 4.2, stillest: 0.07, recover: 3.4, cross: 4.6, end: 9.6 },
+  // First Dark takes longest of all, and most of it is dark. Its own timeline is below, in
+  // `collapse`; these are only the numbers the rest of the class reads.
+  collapse: { turnAt: 17, stillest: 0, recover: 3, cross: 3.6, end: 24 },
 };
 
 /** Seconds from the start of a moment of this kind to its turn. The game times the body to it. */
@@ -104,6 +113,26 @@ export interface MomentFrame {
   envelope: number | null;
   /** A change of class: how far the new temperature has spread across the star, 0..1, or null. */
   sweep: number | null;
+
+  // First Dark. At rest each of these leaves the neutron star and the hole as they always are.
+
+  /** How hard the sky is bent, or null for whatever the body bends it by. */
+  lens: number | null;
+  /**
+   * How far the lens's shadow has gone from the neutron star's size to the hole's, 0..1, or null
+   * for the body's own. It changes in the dark, where nobody can see it change.
+   */
+  shadow: number | null;
+  /** Multiplies how fast a neutron star's beams sweep round. */
+  beams: number;
+  /** 0..1, how far a neutron star's light has reddened as it goes out. */
+  redden: number;
+  /** How bright the hole's photon ring is: 1 at rest, more for a moment as it catches. */
+  ring: number;
+  /** The ringdown: a strain on the shadow and the sky round it, stretching x and squeezing y. */
+  strain: number;
+  /** 0..1, how far out from the inside the hole's disc has lit. */
+  disc: number;
 }
 
 export const QUIET: MomentFrame = {
@@ -123,6 +152,13 @@ export const QUIET: MomentFrame = {
   heat: 0,
   envelope: null,
   sweep: null,
+  lens: null,
+  shadow: null,
+  beams: 1,
+  redden: 0,
+  ring: 1,
+  strain: 0,
+  disc: 1,
 };
 
 /**
@@ -141,6 +177,47 @@ const SWEEP = 3.0;
 /** How dark First Light gets at its darkest, as a fraction taken off everything but the centre. */
 const DARKEST = 0.86;
 
+/**
+ * First Dark, in seconds from the moment it is let fall (docs/black-hole.md, section 3). The
+ * gather stills the field and slows the beams; then the star reddens and dims, the field's own
+ * clock slowing to a freeze with it; then the dark, with one ember in it; then the sky, coming
+ * back bent; and the turn.
+ */
+const COLLAPSE = {
+  gather: 4,
+  /** The star has gone out to its last glimmer, and the field is frozen. */
+  out: 8,
+  /** The field and the sky darken from here, and are dark by `dark`. */
+  dimFrom: 5,
+  dark: 8.5,
+  /** In the dark the lens's shadow grows from the neutron star's size to the hole's. */
+  growFrom: 9.5,
+  grown: 11.5,
+  /** The sky comes back from here, and the lens strengthens from weak to full over `bend`. */
+  skyFrom: 13,
+  skyBack: 2.5,
+  bendFrom: 13.5,
+  bend: 3,
+  /** The ember goes out as the sky comes back. */
+  emberOut: 1,
+  turn: 17,
+  /** After the turn: infall resumes over this, and the disc lights out to its edge over `light`. */
+  resume: 3,
+  light: 6,
+} as const;
+/** The ember's brightness, as a fraction of the star's: enough that the screen never looks frozen. */
+const EMBER = 0.02;
+/** The lens's strength round a neutron star, and round a hole. */
+export const WEAK_LENS = 0.6;
+export const FULL_LENS = 4.5;
+/**
+ * The ringdown: two cycles of a hole's l = 2 ring, each a quarter of the last (its real damping,
+ * near enough), slowed to something that can be watched.
+ */
+const RING_PERIOD = 1.15;
+const RING_STRAIN = 0.07;
+const RING_CYCLES = 2;
+
 const ease = (t: number) => {
   const c = Math.max(0, Math.min(1, t));
   return c * c * (3 - 2 * c);
@@ -158,8 +235,8 @@ export class Moment {
 
   constructor(kind: MomentKind, signature: Signature | null = null) {
     this.kind = kind;
-    // First Light is its own signature.
-    this.signature = kind === 'ignition' ? null : signature;
+    // First Light is its own signature, and so is First Dark.
+    this.signature = kind === 'ignition' || kind === 'collapse' ? null : signature;
     this.tl = TIMELINES[kind];
     this.pace = this.tl.cross / TIMELINES.promotion.cross;
     const after =
@@ -196,6 +273,7 @@ export class Moment {
     this.t += dt;
     const { t, tl } = this;
     if (t >= this.end) return QUIET;
+    if (this.kind === 'collapse') return collapseAt(t);
 
     const gatherEnd = tl.turnAt * 0.66;
     const sinceTurn = t - tl.turnAt;
@@ -282,4 +360,68 @@ export class Moment {
         return frame;
     }
   }
+}
+
+/**
+ * First Dark at `t` seconds: First Light run backwards. Nothing flashes. The star goes out the
+ * way a collapse looks from outside, which is never quite finishing: its light leaves more slowly
+ * every instant, redder and fainter, until there is only an ember of it, and then not that.
+ */
+function collapseAt(t: number): MomentFrame {
+  const c = COLLAPSE;
+  const sinceTurn = t - c.turn;
+
+  // The field's own clock: stilled through the gather, slowed to a freeze as the star goes out,
+  // held frozen through the dark, and after the turn back to its pace as the infall resumes.
+  const speed =
+    t < c.gather
+      ? 1 - 0.7 * ease(t / c.gather)
+      : sinceTurn < 0
+        ? 0.3 * (1 - ease((t - c.gather) / (c.out - c.gather)))
+        : ease(sinceTurn / c.resume);
+  // And the beams slow with it, more than the field does: the star is spinning down.
+  const beams = 1 - 0.75 * ease(t / c.gather);
+  const redden = ease((t - c.gather) / (c.out - c.gather));
+
+  // Its light: whole through the gather; then falling by e every second, to the ember by the
+  // time it is out; the ember breathing, slowly, so the dark is never a frozen screen; and gone
+  // as the sky comes back.
+  let bodyLevel: number;
+  if (sinceTurn >= 0) bodyLevel = 1;
+  else if (t < c.gather) bodyLevel = 1;
+  else if (t < c.out) bodyLevel = Math.exp((-(t - c.gather) * Math.log(1 / EMBER)) / (c.out - c.gather));
+  else bodyLevel = EMBER * (1 + 0.35 * Math.sin(((t - c.out) * Math.PI * 2) / 3.1)) * (1 - ease((t - c.skyFrom) / c.emberOut));
+
+  const dim =
+    t < c.skyFrom ? ease((t - c.dimFrom) / (c.dark - c.dimFrom)) : 1 - ease((t - c.skyFrom) / c.skyBack);
+
+  const lens = WEAK_LENS + (FULL_LENS - WEAK_LENS) * ease((t - c.bendFrom) / c.bend);
+  const shadow = ease((t - c.growFrom) / (c.grown - c.growFrom));
+
+  if (sinceTurn < 0) {
+    return { ...QUIET, speed, dim, bodyLevel, beams, redden, lens, shadow, ring: 0, disc: 0 };
+  }
+
+  // The turn. The photon ring catches, all at once and a little overbright, and settles; the
+  // shadow rings down; the disc lights from its inner edge outwards.
+  const ring = Math.min(1, sinceTurn / 0.15) * (1 + 0.8 * Math.exp(-sinceTurn / 0.9));
+  const cycles = sinceTurn / RING_PERIOD;
+  const strain =
+    cycles < RING_CYCLES ? RING_STRAIN * Math.pow(0.25, cycles) * Math.sin(cycles * Math.PI * 2) : 0;
+  return {
+    ...QUIET,
+    speed,
+    dim,
+    bodyLevel,
+    // The neutron star has gone; the hole comes in at once, under the shadow the lens has drawn.
+    previousLevel: 0,
+    blendRate: 10,
+    beams,
+    redden,
+    lens,
+    shadow,
+    ring,
+    strain,
+    disc: ease(sinceTurn / c.light),
+  };
 }

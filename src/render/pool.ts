@@ -27,6 +27,12 @@ export interface FieldGeometry {
   viewRadius: number;
   /** Absorbed once inside this. */
   coreRadius: number;
+  /**
+   * Where what falls in starts to fade on its way to `coreRadius`, or nothing for nowhere. A
+   * black hole has no surface to land on: what falls in is taken at its disc's outer edge, and it
+   * goes into the disc as light, so it fades over its last stretch instead of arriving.
+   */
+  fadeRadius?: number;
 }
 
 export interface PoolTuning {
@@ -42,6 +48,12 @@ export interface PoolTuning {
   captureTangential: [number, number];
   /** Seconds before an unabsorbed particle gives up and fades. */
   lifetime: number;
+  /**
+   * Which way round things go, from -1 to 1: the mean of every particle's sense of rotation.
+   * Left out, or 0, it is half each way, as round everything but a black hole, whose disc turns
+   * one way and takes most of what falls in round with it.
+   */
+  spin?: number;
 }
 
 export const DEFAULT_TUNING: PoolTuning = {
@@ -204,7 +216,9 @@ export class ParticlePool {
       ? -orbital * (0.35 + Math.random() * 0.4)
       : -orbital * (0.4 + Math.random() * 0.4);
 
-    const spin = Math.random() < 0.5 ? 1 : -1;
+    // Half each way, unless one way round is asked for. One draw either way, so a seeded run of
+    // the field spawns exactly what it always did.
+    const spin = Math.random() < 0.5 + Math.max(-1, Math.min(1, tuning.spin ?? 0)) / 2 ? 1 : -1;
     const tx = -Math.sin(angle) * spin;
     const ty = Math.cos(angle) * spin;
     const rx = Math.cos(angle);
@@ -253,6 +267,8 @@ export class ParticlePool {
     const killR2 = killR * killR;
     const minR2 = MIN_RADIUS * MIN_RADIUS;
     const drag = tuning.captureDrag;
+    // A fade only where one is asked for, and only outside the core.
+    const fadeR = geo.fadeRadius !== undefined && geo.fadeRadius > geo.coreRadius ? geo.fadeRadius : 0;
     // Out past this, cubed, one step is a small enough part of an orbit: most of the field.
     const oneStepReach3 = (gm * dt * dt) / (STEP_OF_ORBIT * STEP_OF_ORBIT);
     const frameDamp = Math.exp(-drag * dt);
@@ -345,7 +361,14 @@ export class ParticlePool {
       const beyond = r - geo.spawnRadius * 1.15;
       const outer = beyond <= 0 ? 1 : Math.max(0, 1 - beyond / (geo.viewRadius * 0.45));
 
-      this.alpha[i] = Math.min(1, fadeIn * fadeOut * proximity * outer);
+      // Taken in rather than landing: fading over the last stretch to the edge it is taken at.
+      let into = 1;
+      if (r < fadeR) {
+        const u = Math.max(0, (r - geo.coreRadius) / (fadeR - geo.coreRadius));
+        into = u * u * (3 - 2 * u);
+      }
+
+      this.alpha[i] = Math.min(1, fadeIn * fadeOut * proximity * outer * into);
     }
   }
 
