@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Let time pass</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #05070f; }
+      #field { position: fixed; inset: 0; }
+      /* The game's caption, as src/ui/Whisper.svelte draws it. */
+      #caption {
+        position: fixed; top: max(2.4rem, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+        width: min(34rem, calc(100vw - 3rem)); margin: 0; z-index: 2; text-align: center; pointer-events: none;
+        line-height: 1.6; text-shadow: 0 0 20px rgba(2, 3, 10, 0.95);
+        font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+      }
+      #caption span { display: block; }
+      #caption .eyebrow { font-size: 0.64rem; letter-spacing: 0.18em; text-transform: uppercase; color: #6f7a99; }
+      #caption .title { font-size: 1.15rem; letter-spacing: 0.02em; color: #e8ecff; }
+      #caption .body { font-size: 0.8rem; color: #9aa6c8; }
+      @media (max-width: 720px) { #caption { top: max(4.6rem, calc(env(safe-area-inset-top) + 3.6rem)); } }
+      #label {
+        position: fixed; left: 12px; top: 8px; z-index: 2;
+        font: 11px ui-monospace, monospace; color: #565f7a; letter-spacing: 0.04em;
+      }
+      #listen {
+        position: fixed; inset: 0; z-index: 3; display: none; align-items: center; justify-content: center;
+        font: 15px ui-sans-serif, system-ui, sans-serif; color: #e8ecff; background: rgba(5, 7, 15, 0.6); cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="field"></div>
+    <p id="caption"><span class="eyebrow"></span><span class="title"></span><span class="body"></span></p>
+    <div id="label"></div>
+    <div id="listen">Tap to listen</div>
+    <script type="module" src="/tools/future.ts"></script>
+  </body>
+</html>
