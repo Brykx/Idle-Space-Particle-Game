@@ -1119,6 +1119,13 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       // the lens's shadow, the size of the star itself.
       occluder.alpha = (previousBody === 'mote' ? bodyBlend : 1) * presence * (moment?.kind === 'collapse' ? m.bodyLevel : 1);
     }
+    // And once its shadow has grown, in the dark, that is what hides what is behind it, before
+    // there is a hole to draw: the black disc the sky comes back bent round.
+    if (m.shadow !== null && m.shadow > 0 && shownBody !== 'hole') {
+      occluder.visible = presence > 0.01;
+      occluder.scale.set((lerp(coreScale * 120 * REMNANT_SHADOW, holePx, m.shadow) * 0.98) / OCCLUDER_RADIUS);
+      occluder.alpha = presence * (1 - m.dim);
+    }
 
     // The sprite bodies fill 94% of a 256px texture, so their drawn radius is 120 * scale.
     // The shader bodies inherit that number so the ladder keeps one sense of size.
@@ -1354,7 +1361,9 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     if (m.lens !== null) strength = m.lens;
     if (m.shadow !== null) {
       shadow = lerp(lensOf('remnant', radius, holePx).shadow, holePx, m.shadow);
-      dark = 1;
+      // The shadow goes dark with everything else, and comes back with the sky: the dark holds
+      // nothing but the ember.
+      dark = 1 - m.dim;
     }
     dark *= presence;
     useLens(dark > 0.001);

@@ -231,3 +231,102 @@ describe('a passing mass pulls the dust', () => {
     expect(pool.vx[far]).toBe(0);
   });
 });
+
+describe('the field at a black hole', () => {
+  /** Mulberry32, so every run of a test spawns the same particles. */
+  function seeded(seed: number): () => number {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  /** Spawn `n` particles with Math.random seeded, and return the pool. */
+  function spawned(n: number, tuning: typeof DEFAULT_TUNING, seed = 5): ParticlePool {
+    const pool = new ParticlePool(n);
+    const geo = geometry(1);
+    const random = Math.random;
+    Math.random = seeded(seed);
+    try {
+      for (let i = 0; i < n; i++) pool.spawn(geo, tuning, true);
+    } finally {
+      Math.random = random;
+    }
+    return pool;
+  }
+
+  /** Which way round each live particle is going: the sign of its angular momentum. */
+  function senses(pool: ParticlePool): number[] {
+    const out: number[] = [];
+    for (let i = 0; i < pool.capacity; i++) {
+      if (pool.active[i] !== 1) continue;
+      out.push(Math.sign((pool.x[i] as number) * (pool.vy[i] as number) - (pool.y[i] as number) * (pool.vx[i] as number)));
+    }
+    return out;
+  }
+
+  it('sends nine in ten round one way, the way the disc turns, and either way on request', () => {
+    for (const spin of [0.8, -0.8]) {
+      const s = senses(spawned(2000, { ...DEFAULT_TUNING, spin }));
+      const along = s.filter((v) => v === Math.sign(spin)).length / s.length;
+      expect(along).toBeGreaterThan(0.87);
+      expect(along).toBeLessThan(0.93);
+    }
+    const even = senses(spawned(2000, DEFAULT_TUNING));
+    const half = even.filter((v) => v > 0).length / even.length;
+    expect(half).toBeGreaterThan(0.45);
+    expect(half).toBeLessThan(0.55);
+  });
+
+  it('spawns exactly what it always did when no way round is asked for', () => {
+    const before = spawned(300, DEFAULT_TUNING, 11);
+    const after = spawned(300, { ...DEFAULT_TUNING, spin: 0 }, 11);
+    expect([...after.vx]).toEqual([...before.vx]);
+    expect([...after.vy]).toEqual([...before.vy]);
+    expect([...after.x]).toEqual([...before.x]);
+    expect([...after.life]).toEqual([...before.life]);
+  });
+
+  /** A particle held still at a distance from a core of 140, with or without a fade from 224. */
+  function heldAlpha(distance: number, fadeRadius?: number): number {
+    const pool = new ParticlePool(2);
+    const geo: FieldGeometry = { centreX: 0, centreY: 0, viewRadius: 600, spawnRadius: 600, coreRadius: 140, ...(fadeRadius ? { fadeRadius } : {}) };
+    pool.spawn(geo, DEFAULT_TUNING, true);
+    const i = [...pool.active].findIndex((live) => live === 1);
+    const still = { ...DEFAULT_TUNING, gravity: 0 };
+    for (let n = 0; n < 40; n++) {
+      pool.x[i] = distance;
+      pool.y[i] = 0;
+      pool.vx[i] = 0;
+      pool.vy[i] = 0;
+      pool.update(0.05, geo, still);
+    }
+    return pool.alpha[i] as number;
+  }
+
+  it('fades what falls in over its last stretch, to nothing at the edge it is taken at', () => {
+    const outside = heldAlpha(300, 224);
+    expect(outside).toBeCloseTo(heldAlpha(300), 9);
+    expect(heldAlpha(200, 224)).toBeLessThan(heldAlpha(200));
+    expect(heldAlpha(150, 224)).toBeLessThan(heldAlpha(200, 224));
+    expect(heldAlpha(141, 224)).toBeLessThan(0.01);
+    // Without a fade, nothing changes: every other body's field is as it was.
+    expect(heldAlpha(150)).toBeGreaterThan(0.2);
+  });
+
+  it('takes it in at the edge, as any core does, so nothing reaches the shadow', () => {
+    const pool = new ParticlePool(1);
+    const geo: FieldGeometry = { centreX: 0, centreY: 0, viewRadius: 600, spawnRadius: 600, coreRadius: 140, fadeRadius: 224 };
+    pool.spawn(geo, DEFAULT_TUNING, true);
+    pool.x[0] = 160;
+    pool.y[0] = 0;
+    pool.vx[0] = -2000;
+    pool.vy[0] = 0;
+    pool.update(1 / 30, geo, DEFAULT_TUNING);
+    expect(pool.drainAbsorbed()).toBe(1);
+  });
+});
