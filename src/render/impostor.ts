@@ -55,7 +55,36 @@ export interface BodyState {
    * struck, as a body-space direction, and how many seconds ago. A negative age is none.
    */
   scars?: Float32Array;
+  /** Neutron star: where its beams have swept to, in radians, and how far it has reddened going out. */
+  spin?: number;
+  redden?: number;
+  /**
+   * Black hole: how lit its disc is, from 0 (quiet, a thin ring round the shadow) to 1 (fed); its
+   * class on its own ladder, 0..6, which cools the disc; which way the disc turns, +1 when its
+   * right side comes towards you; and the cosine of its inclination, the field's squash.
+   */
+  level?: number;
+  holeClass?: number;
+  sense?: number;
+  squash?: number;
+  /** Black hole, at First Dark: how far out the disc has lit, the photon ring's brightness, and the ringdown. */
+  lit?: number;
+  ring?: number;
+  strain?: number;
 }
+
+/** Each kind's own uniforms, from the state's fields; a field left out leaves the kind at rest. */
+const OWN_UNIFORMS: Record<string, keyof BodyState> = {
+  uSpin: 'spin',
+  uRedden: 'redden',
+  uLevel: 'level',
+  uClass: 'holeClass',
+  uSense: 'sense',
+  uSquash: 'squash',
+  uLit: 'lit',
+  uRing: 'ring',
+  uStrain: 'strain',
+};
 
 /** No impacts: every age negative. */
 const NO_SCARS = new Float32Array([0, 0, 1, -1, 0, 0, 1, -1, 0, 0, 1, -1, 0, 0, 1, -1]);
@@ -75,6 +104,8 @@ export interface Bodies {
 interface Entry {
   mesh: Mesh<MeshGeometry, Shader>;
   uniforms: Record<string, unknown>;
+  /** This kind's own uniforms and the values that leave it at rest. */
+  own: Array<[string, number]>;
   tint: Float32Array;
   from: Float32Array;
   extent: number;
@@ -156,12 +187,13 @@ function build(kind: BodyKind): Entry {
   const spec = BODY_SHADERS[kind];
   // Local space runs to +/- extent so the body's own radius is 1, whatever room the kind
   // needs around it for an atmosphere, a corona or a disc.
-  const quad = quadMesh(spec.fragment, `body-${kind}`, spec.extent, spec.seed);
+  const quad = quadMesh(spec.fragment, `body-${kind}`, spec.extent, spec.seed, spec.uniforms);
   quad.mesh.blendMode = spec.blend;
   quad.mesh.visible = false;
   return {
     mesh: quad.mesh,
     uniforms: quad.uniforms,
+    own: Object.entries(spec.uniforms).map(([name, u]) => [name, u.value]),
     tint: quad.uniforms.uTint as Float32Array,
     from: quad.uniforms.uFrom as Float32Array,
     extent: spec.extent,
@@ -234,6 +266,11 @@ export function createBodies(renderer: Renderer): Bodies | null {
       u.uRingSquash = state.ringSquash ?? 1;
       const scars = state.scars ?? NO_SCARS;
       SCAR_UNIFORMS.forEach((name, i) => (u[name] as Float32Array).set(scars.subarray(i * 4, i * 4 + 4)));
+      for (const [name, rest] of entry.own) {
+        const field = OWN_UNIFORMS[name];
+        const value = field === undefined ? undefined : state[field];
+        u[name] = typeof value === 'number' ? value : rest;
+      }
     },
 
     end(): void {
