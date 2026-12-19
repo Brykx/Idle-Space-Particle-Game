@@ -14,7 +14,7 @@ import { ACCRETION_STAGES, IGNITION_STAGE, STAGES, ceilingMass, stageAt, stageIn
  * mounts the view over a stand-in hole with a made-up sky and plays it, or holds it still at
  * any moment of it.
  *
- *   npx vite --port 4183 --strictPort     then open /future.html
+ *   npx vite     then open /future.html
  *
  *   ?stars=20        a sky of that many stars, of every class, with names and the days they
  *                    were made (default 20; the first is Morning, and Linnet is a red dwarf let
@@ -122,7 +122,6 @@ function fakeSky(count: number, seed: number): StarRecord[] {
       y: Math.round(best.y * 1e4) / 1e4,
     });
   }
-  // Linnet was made on the third of December; the rest keep their order.
   return sky;
 }
 
