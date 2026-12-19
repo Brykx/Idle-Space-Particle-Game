@@ -82,9 +82,9 @@ export const GALAXY: Readonly<GalaxyShape> = {
   // Corotation at the edge of the disc, just past the end of the arms, as it is in most spirals:
   // the arms live between the inner resonance and corotation, where everything overtakes them.
   patternSpeed: (Math.PI * 2) / TURN_AT_EDGE,
-  youth: 70,
-  windowMin: 0.24,
-  windowMax: 1.25,
+  youth: 90,
+  windowMin: 0.36,
+  windowMax: 1.3,
   crowding: 0.42,
   bulge: 0.045,
   bulgeFlattening: 0.62,
@@ -285,7 +285,23 @@ export const KIND = { disc: 0, young: 1, bulge: 2, halo: 3 } as const;
 export type Kind = (typeof KIND)[keyof typeof KIND];
 
 /** What share of the population each kind is. The young are only lit while they are young. */
-export const SHARES: Readonly<Record<keyof typeof KIND, number>> = { disc: 0.46, young: 0.22, bulge: 0.24, halo: 0.08 };
+export const SHARES: Readonly<Record<keyof typeof KIND, number>> = { disc: 0.5, young: 0.26, bulge: 0.16, halo: 0.08 };
+
+/**
+ * Most young stars are born together, in associations, so an arm is a string of knots rather
+ * than a smooth line. Each young star belongs to one of a fixed number of them, so a phone's
+ * knots are a desktop's with fewer stars in each. They are thin across their orbit, so the inner
+ * edge of one keeps pace with the outer and a knot stays a knot for an hour of watching.
+ */
+const CLUSTERED = 0.72;
+const KNOTS = 360;
+const KNOT_DEPTH = 0.005;
+const KNOT_LENGTH = 0.013;
+
+/** Near enough a normal deviate, of unit spread: the sum of three rolls. */
+function deviate(roll: () => number): number {
+  return (roll() + roll() + roll() - 1.5) * 2;
+}
 
 export interface Population {
   count: number;
@@ -342,7 +358,14 @@ export function populationOf(shape: GalaxyShape, count: number): Population {
       brightness = Math.pow(roll(), 2.6);
     } else if (which < young) {
       kind = KIND.young;
-      r = discRadius(roll, shape.scaleLength * 1.6, shape.armInner * 0.85, shape.armOuter * 1.02);
+      if (roll() < CLUSTERED) {
+        const knot = rng(mix(mix(shape.seed, 0x4b4e), Math.floor(roll() * KNOTS)));
+        const middle = discRadius(knot, shape.scaleLength * 1.6, shape.armInner * 0.9, shape.armOuter);
+        r = Math.max(shape.armInner * 0.85, middle + deviate(roll) * KNOT_DEPTH);
+        theta = knot() * Math.PI * 2 + (deviate(roll) * KNOT_LENGTH) / middle;
+      } else {
+        r = discRadius(roll, shape.scaleLength * 1.6, shape.armInner * 0.85, shape.armOuter * 1.02);
+      }
       z = (roll() < 0.5 ? -1 : 1) * -Math.log(Math.max(1e-6, roll())) * shape.youngThickness;
       brightness = Math.pow(roll(), 1.6);
     } else if (which < bulge) {
