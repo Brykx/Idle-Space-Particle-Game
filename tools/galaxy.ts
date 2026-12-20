@@ -165,6 +165,8 @@ let time = Number(params.get('t') ?? 0);
 let elapsed = 0;
 const backAt = params.get('back') === null ? Infinity : Number(params.get('back'));
 let frames: number[] = [];
+/** Milliseconds the view's own frame takes, each frame. */
+let spent: number[] = [];
 let last = performance.now();
 
 const smooth = (x: number): number => {
@@ -198,6 +200,7 @@ app.ticker.add(() => {
     sky.view.alpha = skyAlphaAt(level, reduced);
   }
 
+  const began = performance.now();
   view.frame({
     centreX,
     centreY,
@@ -210,11 +213,14 @@ app.ticker.add(() => {
     reducedMotion: reduced,
     holeRadius,
   });
+  spent.push(performance.now() - began);
 
   label.textContent = `Its galaxy  ·  level ${level.toFixed(2)}  ·  ${count} stars  ·  ${populationSize(width, height)} made up${reduced ? '  ·  reduced motion' : ''}`;
 });
 
 (window as unknown as { galaxy: unknown }).galaxy = {
+  /** The view itself, to look inside. */
+  view,
   setLevel(next: number): void {
     holding = true;
     level = next;
@@ -223,16 +229,22 @@ app.ticker.add(() => {
     holding = false;
   },
   level: (): number => level,
-  /** Frame times in ms since the last call, and how many there were. */
-  stats(): { frames: number; mean: number; p95: number; worst: number } {
+  /**
+   * Since the last call: how many frames, the time between them in ms (mean, 95th percentile,
+   * worst), and the time the view's own `frame` took (mean, worst).
+   */
+  stats(): { frames: number; mean: number; p95: number; worst: number; view: number; viewWorst: number } {
     const sorted = [...frames].sort((a, b) => a - b);
     const out = {
       frames: sorted.length,
       mean: sorted.reduce((s, v) => s + v, 0) / Math.max(1, sorted.length),
       p95: sorted[Math.floor(sorted.length * 0.95)] ?? 0,
       worst: sorted[sorted.length - 1] ?? 0,
+      view: spent.reduce((s, v) => s + v, 0) / Math.max(1, spent.length),
+      viewWorst: Math.max(0, ...spent),
     };
     frames = [];
+    spent = [];
     return out;
   },
 };
