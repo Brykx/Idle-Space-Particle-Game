@@ -26,6 +26,7 @@ import {
 } from './nebula';
 import { FULL_LENS, Moment, QUIET, signatureFor, WEAK_LENS, type MomentKind } from './moment';
 import { createLens } from './lens';
+import { createJets } from './jets';
 import { createFutureView, type FutureViewStar } from './futureView';
 import { createGalaxyView, skyAlphaAt, stepGalaxyLevel, type GalaxyStar } from './galaxyView';
 import type { GalaxyShape } from '../sim/galaxy';
@@ -483,6 +484,9 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
   if (systemView) app.stage.addChild(systemView.back);
   if (galaxyView) app.stage.addChild(galaxyView.back);
   app.stage.addChild(occluder);
+  // A quasar's jets, behind the hole, so its shadow hides where they begin.
+  const jets = createJets({ streak: makeStreak(), glow });
+  app.stage.addChild(jets.view);
   if (bodies) app.stage.addChild(bodies.view);
   if (system) app.stage.addChild(system.front);
   if (systemView) app.stage.addChild(systemView.front);
@@ -1322,6 +1326,21 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
 
     bend(m, radius, holePx, wallDt);
 
+    // From the Quasar class on, while it is fed, the jets; at rest only their ghost.
+    const quasar = Math.max(0, Math.min(1, (holeClass - 4.85) / 0.3));
+    jets.frame({
+      centreX: geo.centreX,
+      centreY: geo.centreY,
+      shadow: holePx,
+      level:
+        shownBody === 'hole'
+          ? quasar * quasar * (3 - 2 * quasar) * (0.3 + 0.7 * discLevel) * presence * (1 - m.dim) * inField
+          : 0,
+      time,
+      height: app.screen.height,
+      reducedMotion: rates.reducedMotion,
+    });
+
     drawMoment(m, frontRadius, squash);
 
     systemView?.frame({
@@ -1650,6 +1669,7 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     destroy(): void {
       systemView?.destroy();
       futureView.destroy();
+      jets.destroy();
       galaxyView?.destroy();
       lens?.destroy();
       resizeObserver.disconnect();
