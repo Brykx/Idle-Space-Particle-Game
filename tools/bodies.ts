@@ -102,9 +102,8 @@ function looked(base: FieldRates, look: Stage['look']): FieldRates {
  * nothing at all at rest, and nearly everything that falls in caught. The hole is fed unless &feed
  * says otherwise; a neutron star is shown with things falling and its beams at today's sweep.
  */
-const fedBody = (look: Stage['look']): boolean => look.body === 'hole' || look.body === 'remnant';
 function feeding(look: Stage['look']): Partial<FieldRates> {
-  if (!fedBody(look)) return {};
+  if (look.body !== 'hole' && look.body !== 'remnant') return {};
   const feed = Number(params.get('feed') ?? (look.body === 'hole' ? 1 : 0));
   const falling = params.has('feed') ? feed > 0 : true;
   return {
