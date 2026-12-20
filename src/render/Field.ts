@@ -1468,8 +1468,10 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       drawnBackdrop.cloud = cloudAlpha;
       drawnBackdrop.size = size;
     }
+    // A body fading takes its bending with it; First Dark sets its own, from weak to full.
+    const bent = m.lens !== null ? strength * presence : strength * dark;
     lens.frame(
-      { centreX: geo.centreX, centreY: geo.centreY, shadow, strength: strength * dark, dark, strain: m.strain },
+      { centreX: geo.centreX, centreY: geo.centreY, shadow, strength: bent, dark, strain: m.strain },
       sky.busy || changed,
       rates.reducedMotion,
       wallDt,
