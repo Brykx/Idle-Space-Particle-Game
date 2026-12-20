@@ -194,7 +194,7 @@
             {view.hole.mergers === 1 ? ' One more neutron star has' : ` ${view.hole.mergers} more neutron stars have`} fallen in since.{/if}
           About as heavy as {view.hole.analogue}.
         </p>
-        {#if view.hole.next}
+        {#if !view.hole.atLimit}
           <div class="hairline" aria-hidden="true">
             <div class="drawn" style="width: {(view.hole.fraction * 100).toFixed(2)}%"></div>
           </div>

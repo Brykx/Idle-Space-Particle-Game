@@ -48,6 +48,7 @@ import {
 } from './sim/stages';
 import {
   HOLE_CLASSES,
+  HOLE_LIMIT,
   TOV_LIMIT,
   chooseFeeding,
   classFraction,
@@ -308,9 +309,11 @@ export interface HoleView {
   born: string;
   /** Neutron stars that have fallen in since. */
   mergers: number;
-  /** 0..1 across its class, and the class after it. */
+  /** 0..1 across its class, and the class after it, or the end of the ladder after the last. */
   fraction: number;
   next: string;
+  /** Nothing more can fall in fast enough to feed it. */
+  atLimit: boolean;
 }
 
 export interface StarView {
@@ -897,7 +900,8 @@ function createGame() {
       born: new Date(hole.bornAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }),
       mergers: hole.mergers,
       fraction: classFraction(suns),
-      next: HOLE_CLASSES[index + 1]?.name ?? '',
+      next: HOLE_CLASSES[index + 1]?.name ?? 'the end of its ladder',
+      atLimit: suns >= HOLE_LIMIT * (1 - 1e-9),
     };
   }
 
@@ -927,7 +931,13 @@ function createGame() {
   /** The turn: it is a black hole, and the light coming back is bending round it. */
   function collapseTurn(): void {
     collapsing = null;
-    if (!letItFall(state, Date.now())) return;
+    if (!letItFall(state, Date.now())) {
+      // Nothing waits at the limit any more: the moment ends without a hole, and without a bell.
+      view.moment = '';
+      view.momentPhase = '';
+      ambience?.cancelCollapse();
+      return;
+    }
     refreshField();
     // The hole ringing, as it settles: its own notes, and the drone back in its key.
     ambience?.ring();
@@ -1151,6 +1161,14 @@ function createGame() {
     momentTimer = 0;
     view.moment = '';
     view.momentPhase = '';
+    // A collapse, the far future and the galaxy all belong to the state they began in. When
+    // that is gone — a reset, an import — they go with it, and the sound comes back to the drone.
+    if (collapsing) {
+      collapsing = null;
+      ambience?.cancelCollapse();
+    }
+    endFuture(true);
+    galaxyOpen = false;
   }
 
   /** A fork as the caption offers it, with the answer it already has marked. */

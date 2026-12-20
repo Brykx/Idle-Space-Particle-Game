@@ -1039,6 +1039,11 @@ export interface Ambience {
    * bell, and the drone back in B♭ over ten seconds.
    */
   ring(): void;
+  /**
+   * A collapse that will not turn after all, because the state it belonged to is gone: back to
+   * the drone at once, with no bell.
+   */
+  cancelCollapse(): void;
   /** Two holes becoming one, or a neutron star falling into yours: a chirp of `seconds` (1.6). */
   chirp(seconds?: number): void;
   /** Let time pass: the drone becomes your sky as a chord, one quiet voice per star. */
@@ -1237,6 +1242,14 @@ export function createAmbience(): Ambience {
       if (playing()) voice.ring();
       // Sound was turned off in the dark: come back without the bell, ready for when it is on.
       else if (wasDark) voice.endFuture();
+      resume();
+    },
+
+    cancelCollapse(): void {
+      if (mode !== 'collapse' || !voice) return;
+      clearTimeout(turnTimer);
+      voice.endFuture();
+      mode = 'drone';
       resume();
     },
 
