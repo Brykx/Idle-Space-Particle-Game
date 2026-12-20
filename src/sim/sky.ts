@@ -21,6 +21,7 @@ import {
 import { UPGRADE_IDS } from './upgrades';
 import type { GameState } from './state';
 import { giantOf, worldOf, type GiantFork, type WorldFork } from './system';
+import { closeFeeding, feedingDone, isHeld, remnantFalls } from './hole';
 
 /**
  * The sky: what a run leaves behind.
@@ -65,6 +66,10 @@ export interface StarRecord {
   /** What it was on the way: its world, and its giant. Absent on stars made before forks. */
   world?: WorldFork;
   giant?: GiantFork;
+  /** The seed of the cloud it condensed from, which its planets are drawn from. */
+  seed?: number;
+  /** Its neutron star fell into your black hole. */
+  fell?: boolean;
 }
 
 /** Every star in the sky adds this to all mass, up to `SKY_BONUS_STARS` of them. */
@@ -154,6 +159,8 @@ export interface Release {
   discovery: number;
   /** What it leaves: decided by its mass, as it is in the sky. */
   fate: Fate;
+  /** Its neutron star fell into your black hole. */
+  fell: boolean;
 }
 
 /**
@@ -194,9 +201,12 @@ export function release(s: GameState, now: number): Release | null {
     ...placeInSky(s),
     world: worldOf(cloud),
     giant: giantOf(cloud),
+    seed: cloud.seed,
   };
 
   s.sky.push(star);
+  // A supernova with a hole already made: its neutron star falls in.
+  const fell = remnantFalls(s, star);
   s.stardust += stardust + discovery;
   s.stardustEver += stardust + discovery;
 
@@ -211,7 +221,7 @@ export function release(s: GameState, now: number): Release | null {
   s.stageSeen = 0;
   s.cloud = null;
 
-  return { star, stardust, discovery, fate: def.fate ?? 'nebula' };
+  return { star, stardust, discovery, fate: def.fate ?? 'nebula', fell };
 }
 
 /** Clouds are named after things; the star takes the first word. A second Heron is Heron II. */
@@ -284,6 +294,7 @@ export function renameStar(s: GameState, id: number, name: string): boolean {
 /** The clouds on offer while choosing, or none while a star is condensing. */
 export function offersFor(s: GameState): Cloud[] {
   if (s.cloud) return [];
+  if (s.feeding && !feedingDone(s) && !isHeld(s)) return [];
   const tree = treeEffects(s);
   return drawOffers(s.skySeed, s.sky.length, tree.offers, tree.maxClass);
 }
@@ -291,8 +302,12 @@ export function offersFor(s: GameState): Cloud[] {
 /** Begin the next star from one of the clouds on offer. */
 export function chooseCloud(s: GameState, index: number): boolean {
   if (s.cloud) return false;
+  // One thing at a time: a star waits for a feeding to finish. A neutron star at the limit is
+  // the exception — it can wait through a star for you to let it fall.
+  if (s.feeding && !feedingDone(s) && !isHeld(s)) return false;
   const cloud = offersFor(s)[index];
   if (!cloud) return false;
+  closeFeeding(s);
   s.cloud = cloud;
   s.runStartedAt = s.playTime;
   return true;

@@ -26,8 +26,45 @@
   <p class="note">
     Everything up to Blue Supergiant is accretion: you get there by getting heavier, as far as
     your cloud allows. The last two are not. A star does not grow into a neutron star; it is
-    what a heavy star leaves when it is let go.
+    what a heavy star leaves when it is let go. Fed past the limit, one falls, and becomes a
+    black hole.
   </p>
+
+  {#if view.hole}
+    <h2 class="second">The hole's ladder</h2>
+    <ol data-testid="hole-ladder">
+      {#each view.holeLadder as rung (rung.id)}
+        <li class:reached={rung.reached} class:current={rung.current}>
+          <span class="marker" aria-hidden="true"></span>
+          <span class="name">{rung.name}</span>
+          <span class="analogue">{rung.analogue}</span>
+          <span class="threshold num">{rung.from}</span>
+        </li>
+      {/each}
+    </ol>
+    <p class="note">
+      Weighed in real suns. It ends at about fifty billion, where no disc can feed a hole any
+      more: further out, gas becomes stars before it can fall in.
+    </p>
+    <ul class="facts" data-testid="hole-facts">
+      <li>
+        The collapse takes less than a millisecond. From outside it never finishes: its last light
+        leaves more slowly every instant, redder and fainter.
+      </li>
+      <li>
+        What is behind it is not hidden. Its light bends round the edge and reaches you anyway, and
+        what you see round the shadow is your own sky.
+      </li>
+      <li>
+        It does shine, a little: a few hundred-millionths of a degree warm. That is colder than the
+        sky round it, so it is growing, not evaporating.
+      </li>
+      <li>
+        Disturbed, a black hole rings like a bell, at notes set only by its mass and spin. The
+        heavier it is, the lower it rings.
+      </li>
+    </ul>
+  {/if}
 </section>
 
 <style>
@@ -44,6 +81,20 @@
     font-weight: 600;
     letter-spacing: 0.09em;
     text-transform: uppercase;
+    color: var(--dimmer);
+  }
+
+  h2.second {
+    margin-top: 1rem;
+  }
+
+  .facts {
+    margin: 0.6rem 0 0;
+    padding-left: 1rem;
+    display: grid;
+    gap: 0.35rem;
+    font-size: 0.72rem;
+    line-height: 1.45;
     color: var(--dimmer);
   }
 

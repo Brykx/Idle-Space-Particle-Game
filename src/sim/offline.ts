@@ -2,6 +2,7 @@ import { D, type Num } from './numbers';
 import { currentsFlowing, isRunning, tick } from './economy';
 import { stageIndexFor } from './stages';
 import type { GameState } from './state';
+import { holeSuns } from './hole';
 
 /**
  * Offline progress.
@@ -57,6 +58,9 @@ export interface AwayReport {
   stageAfter: number;
   /** The star finished while you were away: its cloud is spent and it is waiting for you. */
   completed: boolean;
+  /** The mass in the middle of a feeding, in suns, when you left and when you came back. */
+  holeBefore: number | null;
+  holeAfter: number | null;
 }
 
 /**
@@ -74,6 +78,7 @@ export function applyOffline(s: GameState, now = Date.now()): AwayReport | null 
   const creditedSeconds = Math.min(awaySeconds, OFFLINE_HORIZON_SECONDS);
   const before = D(s.totalMassEver);
   const stageBefore = stageIndexFor(s.totalMassEver);
+  const holeBefore = s.feeding ? holeSuns(s) : null;
 
   // Recorded before the catch-up, not after: achievements are awarded inside `tick`, so a
   // stat written afterwards would not be seen until the next one.
@@ -102,5 +107,7 @@ export function applyOffline(s: GameState, now = Date.now()): AwayReport | null 
     stageBefore,
     stageAfter: stageIndexFor(s.totalMassEver),
     completed: wasRunning && !isRunning(s),
+    holeBefore,
+    holeAfter: holeBefore !== null ? holeSuns(s) : null,
   };
 }

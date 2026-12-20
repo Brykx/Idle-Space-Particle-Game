@@ -24,13 +24,20 @@ import {
   makeTail,
   RING_RADIUS,
 } from './nebula';
-import { Moment, QUIET, signatureFor, type MomentKind } from './moment';
+import { FULL_LENS, Moment, QUIET, signatureFor, WEAK_LENS, type MomentKind } from './moment';
+import { createLens } from './lens';
+import { createJets } from './jets';
+import { createFutureView, type FutureViewStar } from './futureView';
+import { createGalaxyView, skyAlphaAt, stepGalaxyLevel, type GalaxyStar } from './galaxyView';
+import type { GalaxyShape } from '../sim/galaxy';
+import { holeAt, skyDimAt, type FutureShow } from '../sim/future';
+import { DISC_EDGE } from './shading';
 import { createSystem } from './orbits';
 import { cameraAt } from './camera';
 import { createSights, type SightFrame } from './sights';
 import { createSystemView } from './systemView';
 import type { Planet } from '../sim/planets';
-import type { BodyKind, GrainKind } from '../sim/stages';
+import { STAGES, type BodyKind, type GrainKind } from '../sim/stages';
 import type { SightKind } from '../sim/sights';
 
 export type { SkyStar } from './sky';
@@ -98,6 +105,19 @@ export interface FieldRates {
    * stands further back the higher it is; see `camera.ts`.
    */
   ladder: number;
+  /**
+   * 0..1, how much is being fed in, for the two bodies that show it. At a black hole it is how lit
+   * the disc is: near 0 a thin ring round the shadow and a faint disc, as the EHT saw, and at 1 the
+   * disc fully lit. At a neutron star it is how far it has been spun up, which quickens its beams,
+   * up to two and a half times their sweep at rest. Eased, so a change is never a cut. Left out it
+   * is 0, though a hole's disc lights for anything the field shows falling in all the same.
+   */
+  feed?: number;
+  /**
+   * 0..6, a black hole's class on its own ladder (Black Hole to Ultramassive): a heavier hole's
+   * disc is cooler, so its colour peak falls from about 6800 K towards 4500 K. Eased; left out, 0.
+   */
+  holeClass?: number;
 }
 
 export interface FieldHandle {
@@ -129,6 +149,25 @@ export interface FieldHandle {
   setSystem(open: boolean, planets: Planet[]): void;
   /** Whether this device draws the system view at all: it needs the shader bodies. */
   readonly hasSystem: boolean;
+  /**
+   * The far future of your sky, to be watched round the hole, or null to come back to now.
+   * `stars` are your stars in the order of the sky the show was made from.
+   */
+  setFuture(show: FutureShow | null, stars: FutureViewStar[]): void;
+  /** How far into the show it is, in seconds: the game keeps its clock. */
+  futureAt(t: number): void;
+  /**
+   * Step back past the sky to see it as a galaxy round the hole, or come back in. Your stars are
+   * placed by `galaxyOf`, with their names and colours.
+   */
+  setGalaxy(open: boolean, stars: GalaxyStar[], shape?: GalaxyShape): void;
+  /** Whether this device draws the galaxy at all: it needs the shader bodies. */
+  readonly hasGalaxy: boolean;
+  /**
+   * Whether this device bends the sky round a black hole or a neutron star. It needs WebGL 2:
+   * without it the sky is drawn straight, as it always was.
+   */
+  readonly hasLens: boolean;
   destroy(): void;
 }
 
@@ -153,6 +192,29 @@ const OCCLUDER_RADIUS = 512;
 
 /** Where the light comes from on every rock sprite: the upper left, as on every body. */
 const SPRITE_LIGHT_ANGLE = Math.atan2(-0.58, -0.52);
+
+/** The black hole's look, which the field needs before the game sends it, at First Dark. */
+const HOLE_LOOK = STAGES.find((stage) => stage.look.body === 'hole')?.look;
+/**
+ * How far one way round what falls into a hole goes: nine in ten turn with its disc. A disc turns
+ * one way, and so does almost everything that ends up in it.
+ */
+const HOLE_SPIN = 0.8;
+/**
+ * Where what falls into a hole starts to fade, as a multiple of the disc's edge, where it is
+ * taken in: over the last stretch of its fall it goes into the disc as light, and nothing lands.
+ */
+const HOLE_FADE = 1.6;
+/** Particles a second of infall at which a hole's disc is fully lit, when nobody says how lit. */
+const HOLE_FULL_FLOW = 60;
+/**
+ * A neutron star bends light too, if far more weakly: its shadow, for the lens, is the critical
+ * impact parameter of a star its mass, about 0.72 of its own apparent radius, which is the hard
+ * point the remnant shader draws at 0.30 of the body's radius.
+ */
+const REMNANT_SHADOW = 0.3 * 0.72;
+/** Reduced motion has no moments: a body becoming a hole, or leaving one, is a two-second dissolve. */
+const STILL_DISSOLVE = 2;
 
 /**
  * The bodies that light the rocks around them. A brown dwarf glows, but far too dimly to
@@ -194,6 +256,14 @@ function wrapAngle(a: number): number {
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
+}
+
+/**
+ * A black hole's radius on screen, which is its shadow's, from its stage's scale. The same reach
+ * any other body has at that scale, drawn as the bodies are (120 pixels at 64 of reach).
+ */
+function holeRadius(scale: number): number {
+  return (lerp(CORE_MIN_RADIUS, CORE_MAX_RADIUS, scale) / 64) * 120;
 }
 
 interface Rgb {
@@ -269,6 +339,10 @@ export interface FieldOptions {
   onSight?: (kind: SightKind) => void;
   /** Called when the star is touched in the system view: one tap on it brings you back in. */
   onLeaveSystem?: () => void;
+  /** False draws the sky straight round a black hole too, as on a device that cannot bend it. */
+  lens?: boolean;
+  /** How hard a hole or a neutron star bends the sky, in place of their own: for the gallery. */
+  lensStrength?: number;
 }
 
 export async function createField(parent: HTMLElement, options: FieldOptions): Promise<FieldHandle> {
@@ -394,6 +468,8 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
 
   /** The system view's planets and their orbits: drawn by shader, so only where the bodies are. */
   const systemView = bodies ? createSystemView({ dot: glow }) : null;
+  /** The galaxy the sky turns out to be, round a supermassive hole: likewise only where the bodies are. */
+  const galaxyView = bodies ? createGalaxyView({ dot: glow }) : null;
 
   /** Comets, meteors and flares: behind the body or in front of it, as they are. */
   const sights = createSights(
@@ -406,13 +482,46 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
   if (system) app.stage.addChild(system.back);
   app.stage.addChild(sights.back);
   if (systemView) app.stage.addChild(systemView.back);
+  if (galaxyView) app.stage.addChild(galaxyView.back);
   app.stage.addChild(occluder);
+  // A quasar's jets, behind the hole, so its shadow hides where they begin.
+  const jets = createJets({ streak: makeStreak(), glow });
+  app.stage.addChild(jets.view);
   if (bodies) app.stage.addChild(bodies.view);
   if (system) app.stage.addChild(system.front);
   if (systemView) app.stage.addChild(systemView.front);
-  app.stage.addChild(sights.front, spark, flare, release.view, fieldFront, effects, sky.overlay);
+  if (galaxyView) app.stage.addChild(galaxyView.front);
+  // The far future goes over everything but the sky's own names: its veil covers the field
+  // and the hole in the dark, and lifts when the sky comes back.
+  const futureView = createFutureView({ dot: textures.particles.star, glow });
+  futureView.view.visible = false;
+  app.stage.addChild(sights.front, spark, flare, release.view, fieldFront, effects, futureView.view, sky.overlay);
   /** What fades away as the view steps back to the system: everything but the star and sky. */
   const fieldLayers = [field, fieldFront, effects, sights.back, sights.front, ...(system ? [system.back, system.front] : [])];
+
+  /**
+   * The lens. Round a black hole or a neutron star, the sky and the cloud are drawn into a texture
+   * and one quad draws them bent, as the first thing on the stage; everywhere else they are drawn
+   * straight onto the stage, as they always were. The names of new stars stay upright and unbent,
+   * over everything. Null where the device cannot draw it well.
+   */
+  const lens = options.lens === false ? null : createLens(app.renderer);
+  let lensOn = false;
+  function useLens(on: boolean): void {
+    if (!lens || on === lensOn) return;
+    lensOn = on;
+    if (on) {
+      lens.backdrop.addChild(sky.view, nebula);
+      app.stage.addChildAt(lens.view, 0);
+      lens.invalidate();
+    } else {
+      app.stage.removeChild(lens.view);
+      app.stage.addChildAt(nebula, 0);
+      app.stage.addChildAt(sky.view, 0);
+    }
+  }
+  /** What the lens last drew of the sky and the cloud, to tell when they have changed. */
+  const drawnBackdrop = { sky: -1, cloud: -1, size: -1 };
 
   // --- state -------------------------------------------------------------------------
   const tuning = { ...DEFAULT_TUNING };
@@ -526,6 +635,10 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
   /** The field as the last frame left it, for a sight starting between frames. */
   let sightFrame: SightFrame | null = null;
 
+  /** The far future of your sky, while it is watched, and how far into it. */
+  let futureShow: FutureShow | null = null;
+  let futureT = 0;
+
   /** Whether the view has stepped back to the system, and how far it has got: 0 in the field. */
   let systemOpen = false;
   let systemLevel = 0;
@@ -534,6 +647,12 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
   let planetsKey = '';
   /** The star's radius out in the system view, which a tap has to land near to come back. */
   let systemStarRadius = 12;
+  /** Whether the view has stepped back past the sky to its galaxy, and how far: 0 in the field. */
+  let galaxyOpen = false;
+  let galaxyLevel = 0;
+  /** The galaxy's own clock, which its stars go round by. */
+  let galaxyTime = 0;
+  let galaxyKey = '';
 
   /** The promotion happening now, if one is. */
   let moment: Moment | null = null;
@@ -552,6 +671,18 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
   let nebulaLevel = 0;
   /** Wall time, for the few things that must not slow down when the field does. */
   let clock = 0;
+
+  /** A neutron star's beams: where they have swept to, and how far it has been spun up, eased. */
+  let beamPhase = 0;
+  let spunUp = 0;
+  /** A black hole: how lit its disc is, its class, and which way it turns, each eased. */
+  let discLevel = 0;
+  let holeClass = 0;
+  let holeSense = 1;
+  /** The hole's size as the game last gave it; before then, its stage's. */
+  let holeScale = HOLE_LOOK?.scale ?? 0.2;
+  /** How much further out than the body's own reach things are taken in: a hole's disc, eased. */
+  let holeReach = 0;
 
   const rings: Array<{ gfx: Graphics; life: number }> = [];
   for (let i = 0; i < 4; i++) {
@@ -609,6 +740,7 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     // enough that it does not spend its budget on particles nobody can see.
     geo.viewRadius = Math.max(220, (Math.hypot(width, height) / 2) * 1.04);
     sky.layout(width, height, rates.reducedMotion);
+    lens?.resize(width, height);
     nebula.position.set(geo.centreX, geo.centreY);
     // The texture is 256 pixels across; the cloud should overfill the screen.
     nebulaScale = (Math.hypot(width, height) * 1.15) / 256;
@@ -708,13 +840,37 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     const fieldDt = dt * m.speed;
     time += fieldDt;
 
+    // What is being fed in, eased. A neutron star's beams quicken as it is spun up; a hole's disc
+    // lights with what falls into it, which is either said or seen falling. And the hole's class
+    // cools its disc, and which way round it turns follows what falls in.
+    const feed = Math.max(0, Math.min(1, rates.feed ?? 0));
+    const kFeed = 1 - Math.exp(-0.5 * dt);
+    spunUp += (feed - spunUp) * kFeed;
+    if (!rates.reducedMotion) beamPhase += fieldDt * 0.3 * (1 + 1.5 * spunUp) * m.beams;
+    const flowing = Math.max(0, Math.min(1, rates.density)) * Math.max(0, Math.min(1, rates.spawnRate / HOLE_FULL_FLOW));
+    discLevel += ((rates.body === 'hole' ? Math.max(feed, flowing) : 0) - discLevel) * kFeed;
+    const classTarget = Math.max(0, Math.min(6, rates.holeClass ?? 0));
+    const senseTarget = Math.floor(Math.abs(rates.systemSeed)) % 2 === 0 ? -1 : 1;
+    if (shownBody === 'hole') {
+      holeClass += (classTarget - holeClass) * (1 - Math.exp(-0.3 * dt));
+      holeSense += (senseTarget - holeSense) * (1 - Math.exp(-0.5 * dt));
+    } else {
+      holeClass = classTarget;
+      holeSense = senseTarget;
+    }
+    if (rates.body === 'hole') holeScale = rates.coreScale;
+
     // Ease everything the stage controls, rather than snapping to it.
     const k = 1 - Math.exp(-MORPH_RATE * dt);
     shown.scale += (rates.coreScale - shown.scale) * k;
     shown.particleSize += (rates.particleSize - shown.particleSize) * k;
     shown.particleCount += (rates.particleCount - shown.particleCount) * k;
     shown.width += (rates.width - shown.width) * k;
-    shown.tilt += (rates.tilt - shown.tilt) * k;
+    // First Dark tilts the field to the hole's in the dark, so the sky comes back on the new
+    // geometry rather than the field swinging round after the turn.
+    const collapsing = m.shadow !== null && m.shadow > 0 && HOLE_LOOK !== undefined;
+    const tiltTarget = collapsing ? (HOLE_LOOK?.tilt ?? rates.tilt) : rates.tilt;
+    shown.tilt += (tiltTarget - shown.tilt) * (collapsing && m.dim > 0.9 ? 1 - Math.exp(-2 * dt) : k);
     const camera = cameraAt(rates.ladder);
     const kCamera = 1 - Math.exp(-0.15 * dt);
     shown.zoom += (camera.zoom - shown.zoom) * kCamera;
@@ -769,8 +925,17 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     presence += ((rates.present ? 1 : 0) - presence) * (1 - Math.exp(-0.8 * dt));
     sky.frame(dt, rates.reducedMotion, wallDt);
     nebulaLevel += (nebulaTarget * Math.sqrt(Math.max(0, rates.density)) - nebulaLevel) * (1 - Math.exp(-0.4 * dt));
-    nebula.alpha = nebulaLevel * (1 - m.dim) * (1 - 0.5 * systemLevel);
-    sky.setDim(m.dim);
+    // The far future, while it is watched: the sky beyond your stars dims away as it begins and
+    // comes back at its end, and the hole goes as its last light does.
+    const future = futureShow ? { dim: skyDimAt(futureShow, futureT), hole: holeAt(futureShow, futureT) } : null;
+    const futureDim = future?.dim ?? 0;
+    nebula.alpha = nebulaLevel * (1 - m.dim) * (1 - 0.5 * systemLevel) * (1 - futureDim);
+    sky.setDim(Math.max(m.dim, futureDim));
+    // Stepping back past the sky: its band opens out into the galaxy's disc, which takes its place.
+    galaxyLevel = galaxyView ? stepGalaxyLevel(galaxyLevel, galaxyOpen, wallDt, rates.reducedMotion) : 0;
+    if (!rates.reducedMotion) galaxyTime += wallDt;
+    const galaxyIn = galaxyLevel * galaxyLevel * (3 - 2 * galaxyLevel);
+    if (galaxyLevel > 0) sky.view.alpha *= skyAlphaAt(galaxyLevel, rates.reducedMotion);
 
     // A trail is motion, so reduced motion takes it to nothing — one factor, not a branch.
     const trail = rates.reducedMotion ? 0 : 1;
@@ -779,7 +944,25 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     // the field that was already right.
     const squash = 1 - shown.tilt * 0.72;
 
-    geo.coreRadius = lerp(CORE_MIN_RADIUS, CORE_MAX_RADIUS, shown.scale);
+    // How far the body itself reaches, which is where what falls in lands.
+    const reach = lerp(CORE_MIN_RADIUS, CORE_MAX_RADIUS, shown.scale);
+    // A hole has no surface to land on. What falls in is taken at the outer edge of its disc, 3.1
+    // shadow radii out, and fades over the last stretch of its fall into the disc's light; and
+    // nine in ten of the things falling go round the way the disc turns. Nowhere else does any of
+    // this apply, and everywhere else the field moves exactly as it always has.
+    const atHole = shownBody === 'hole' && rates.body === 'hole';
+    // Shrinking through its last chirp, and gone from the flash until the sky comes back. Never
+    // quite to nothing, so the lens always has a shadow to divide by.
+    // And stepping back to the galaxy, it draws in to the point at its heart.
+    const holePx =
+      holeRadius(holeScale) *
+      (future ? Math.max(0.001, future.hole.size) : 1) *
+      (1 - 0.92 * Math.min(1, galaxyLevel / 0.7));
+    holeReach += ((atHole ? holePx * DISC_EDGE - reach : 0) - holeReach) * (1 - Math.exp(-1.5 * dt));
+    if (!atHole && Math.abs(holeReach) < 0.01) holeReach = 0;
+    geo.coreRadius = reach + holeReach;
+    geo.fadeRadius = atHole ? geo.coreRadius * HOLE_FADE : undefined;
+    tuning.spin = atHole ? Math.sign(holeSense) * HOLE_SPIN : 0;
     // Never inside the core itself, whatever a stage asks for.
     // Further back, the field the body draws from fills more of the view.
     geo.spawnRadius = Math.max(geo.coreRadius * 2.5, geo.viewRadius * Math.min(1, shown.width / Math.sqrt(zoom)));
@@ -926,7 +1109,9 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     }
     // Slow: a promotion is something you watch happen, not a palette swap. First Light is
     // quicker, because the old body has already gone out in the dark before the new one comes.
-    bodyBlend = Math.min(1, bodyBlend + dt * BODY_BLEND_RATE * m.blendRate);
+    // Reduced motion has no moments, so a body becoming a hole, or leaving one, is a dissolve.
+    const holeChange = rates.reducedMotion && (shownBody === 'hole' || previousBody === 'hole');
+    bodyBlend = Math.min(1, bodyBlend + dt * (holeChange ? 1 / STILL_DISSOLVE : BODY_BLEND_RATE * m.blendRate));
 
     // The swallow: a planet keeps its size and colour, whole, under an envelope that gathers
     // round it at the gas giant's growing size, and is only gone once the envelope is closed.
@@ -963,10 +1148,11 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     const pulled = systemLevel * systemLevel * (3 - 2 * systemLevel);
     const starInView = Math.min(26, Math.max(12, Math.min(app.screen.width, app.screen.height) * 0.028));
     systemStarRadius = starInView;
-    const coreScale = lerp((geo.coreRadius / 64) * (1 + breath), starInView / 120, pulled);
+    const coreScale = lerp((reach / 64) * (1 + breath), starInView / 120, pulled);
     // And the field fades into the disc it is, while the planets come in. Faded out, it is
     // not drawn at all: thousands of particles at no alpha still cost what they cost.
-    const inField = 1 - pulled;
+    // And while the far future is watched, what falls into the hole is not what is watched.
+    const inField = (1 - pulled) * (1 - futureDim) * (1 - galaxyIn);
     for (const layer of fieldLayers) {
       layer.alpha = inField;
       layer.visible = inField > 0.002;
@@ -975,7 +1161,8 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     // Slightly inside the body's own edge, so the disc never shows as a black rim outside an
     // antialiased silhouette. A mote has no surface to hide behind, and a body mid-crossfade
     // is only half there, so the hole fades with it.
-    const solid = shownBody !== 'mote';
+    // A hole draws its own shadow, opaque, so it needs none.
+    const solid = shownBody !== 'mote' && shownBody !== 'hole';
     occluder.visible = solid && presence > 0.01;
     if (solid) {
       // What blocks the field behind a gathering envelope is the planet, and as much of the gas
@@ -984,7 +1171,16 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
         ? lerp((previousRadius / 64) * 120, coreScale * 120, m.envelope as number)
         : coreScale * 120;
       occluder.scale.set((blocking * 0.96) / OCCLUDER_RADIUS);
-      occluder.alpha = (previousBody === 'mote' ? bodyBlend : 1) * presence;
+      // A neutron star going out at First Dark takes its dark round with it: what is left of it is
+      // the lens's shadow, the size of the star itself.
+      occluder.alpha = (previousBody === 'mote' ? bodyBlend : 1) * presence * (moment?.kind === 'collapse' ? m.bodyLevel : 1);
+    }
+    // And once its shadow has grown, in the dark, that is what hides what is behind it, before
+    // there is a hole to draw: the black disc the sky comes back bent round.
+    if (m.shadow !== null && m.shadow > 0 && shownBody !== 'hole') {
+      occluder.visible = presence > 0.01;
+      occluder.scale.set((lerp(coreScale * 120 * REMNANT_SHADOW, holePx, m.shadow) * 0.98) / OCCLUDER_RADIUS);
+      occluder.alpha = presence * (1 - m.dim);
     }
 
     // The sprite bodies fill 94% of a 256px texture, so their drawn radius is 120 * scale.
@@ -1022,8 +1218,26 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
         const scars = sights.scarsOn(kind);
         return scars ? { scars } : {};
       };
+      // A neutron star's beams and its going out; a hole's disc, its rings and its ringdown. A hole is
+      // drawn at its shadow's size, whatever it is dissolving from, so the lens's shadow and its own
+      // are always the same.
+      const holeState: Partial<BodyState> = {
+        radius: holePx,
+        // Nothing that falls into a hole lands, so nothing flashes on it either. What would brighten
+        // another body brightens a hole's disc instead, smoothly: more falling in is more light.
+        flash: 0,
+        level: Math.min(1, discLevel + sights.glow()),
+        holeClass,
+        sense: holeSense,
+        squash,
+        lit: m.disc,
+        ring: m.ring,
+        strain: m.strain,
+      };
+      const remnantState: Partial<BodyState> = { spin: rates.reducedMotion ? 0 : beamPhase, redden: m.redden };
       const shaped = (kind: BodyKind): Partial<BodyState> => ({
         ...(kind === 'rock' ? { round: m.round, heat: m.heat } : kind === 'world' ? { heat: m.heat } : {}),
+        ...(kind === 'hole' ? holeState : kind === 'remnant' ? remnantState : {}),
         ...marked(kind),
       });
       // A change of class spreads across the star; at rest it has finished spreading.
@@ -1102,9 +1316,30 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     // bloom for them, and most of it would be a second glow on top of a better one.
     const bloom = bodies ? 0.4 : 1;
     halo.scale.set(coreScale * (luminous ? 1.7 : 1.1));
+    // A hole gives no glow of its own: everything it shows is the disc and the bending.
     halo.alpha =
-      (luminous ? 0.16 + warmth * 0.08 + shown.scale * 0.12 : 0.05 + warmth * 0.05) * bloom * presence * m.bodyLevel;
+      (luminous ? 0.16 + warmth * 0.08 + shown.scale * 0.12 : shownBody === 'hole' ? 0 : 0.05 + warmth * 0.05) *
+      bloom *
+      presence *
+      m.bodyLevel;
     halo.tint = particleTint;
+
+    bend(m, radius, holePx, wallDt);
+
+    // From the Quasar class on, while it is fed, the jets; at rest only their ghost.
+    const quasar = Math.max(0, Math.min(1, (holeClass - 4.85) / 0.3));
+    jets.frame({
+      centreX: geo.centreX,
+      centreY: geo.centreY,
+      shadow: holePx,
+      level:
+        shownBody === 'hole'
+          ? quasar * quasar * (3 - 2 * quasar) * (0.3 + 0.7 * discLevel) * presence * (1 - m.dim) * inField
+          : 0,
+      time,
+      height: app.screen.height,
+      reducedMotion: rates.reducedMotion,
+    });
 
     drawMoment(m, frontRadius, squash);
 
@@ -1120,6 +1355,39 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       reducedMotion: rates.reducedMotion,
       starRadius: coreScale * 120,
     });
+
+    if (galaxyView) {
+      galaxyView.frame({
+        centreX: geo.centreX,
+        centreY: geo.centreY,
+        width: app.screen.width,
+        height: app.screen.height,
+        squash,
+        level: galaxyLevel,
+        time: galaxyTime,
+        dt: wallDt,
+        reducedMotion: rates.reducedMotion,
+        holeRadius: holePx,
+      });
+    }
+
+    if (futureShow) {
+      futureView.frame({
+        t: futureT,
+        centreX: geo.centreX,
+        centreY: geo.centreY,
+        width: app.screen.width,
+        height: app.screen.height,
+        holeRadius: holeRadius(holeScale),
+        reducedMotion: rates.reducedMotion,
+        // Turning on from where the sky is, so nothing jumps as it begins, and the stars come
+        // back exactly where the sky draws them as it ends.
+        skyAngle: rates.reducedMotion ? 0 : sky.view.rotation,
+        // Clear of the line at the top and the caption at the bottom.
+        clearTop: 120,
+        clearBottom: Math.min(220, app.screen.height * 0.3),
+      });
+    }
 
     sightFrame = {
       centreX: geo.centreX,
@@ -1172,6 +1440,62 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       ring.gfx.scale.set(0.2 + t * 2.6);
       ring.gfx.alpha = ring.life * 0.7;
     }
+  }
+
+  /** How hard a body bends the sky, and the radius of its shadow in pixels; none for most. */
+  function lensOf(kind: BodyKind, radius: number, holePx: number): { strength: number; shadow: number; on: number } {
+    const strength = (k: number): number => options.lensStrength ?? k;
+    if (kind === 'hole') return { strength: strength(FULL_LENS), shadow: holePx, on: 1 };
+    if (kind === 'remnant') return { strength: strength(WEAK_LENS), shadow: radius * REMNANT_SHADOW, on: 1 };
+    return { strength: 0, shadow: 0, on: 0 };
+  }
+
+  /**
+   * The lens, for this frame: on round a hole or a neutron star, easing between them with the
+   * bodies as they dissolve, and as First Dark asks while it runs. The sky and the cloud are drawn
+   * into its texture again when something in them has changed, and otherwise about once a second.
+   */
+  function bend(m: typeof QUIET, radius: number, holePx: number, wallDt: number): void {
+    if (!lens) return;
+    const from = lensOf(previousBody, radius, holePx);
+    const to = lensOf(shownBody, radius, holePx);
+    const b = previousBody === shownBody ? 1 : bodyBlend;
+    let strength = lerp(from.strength, to.strength, b);
+    let shadow = from.on > 0 && to.on > 0 ? lerp(from.shadow, to.shadow, b) : to.on > 0 ? to.shadow : from.shadow;
+    let dark = lerp(from.on, to.on, b);
+    if (m.lens !== null) strength = m.lens;
+    if (m.shadow !== null) {
+      shadow = lerp(lensOf('remnant', radius, holePx).shadow, holePx, m.shadow);
+      // The shadow goes dark with everything else, and comes back with the sky: the dark holds
+      // nothing but the ember.
+      dark = 1 - m.dim;
+    }
+    dark *= presence;
+    useLens(dark > 0.001);
+    if (!lensOn) return;
+
+    // Anything about the sky or the cloud that changed by more than a shade: a dim, the cloud
+    // thinning, the view stepping back. The cloud's size counts only while there is a cloud to see.
+    const skyAlpha = sky.view.alpha;
+    const cloudAlpha = nebula.alpha;
+    const size = cloudAlpha > 0.002 ? nebula.scale.x : drawnBackdrop.size;
+    const changed =
+      Math.abs(skyAlpha - drawnBackdrop.sky) > 0.002 ||
+      Math.abs(cloudAlpha - drawnBackdrop.cloud) > 0.002 ||
+      Math.abs(size - drawnBackdrop.size) > Math.abs(size) * 0.01;
+    if (changed) {
+      drawnBackdrop.sky = skyAlpha;
+      drawnBackdrop.cloud = cloudAlpha;
+      drawnBackdrop.size = size;
+    }
+    // A body fading takes its bending with it; First Dark sets its own, from weak to full.
+    const bent = m.lens !== null ? strength * presence : strength * dark;
+    lens.frame(
+      { centreX: geo.centreX, centreY: geo.centreY, shadow, strength: bent, dark, strain: m.strain },
+      sky.busy || changed,
+      rates.reducedMotion,
+      wallDt,
+    );
   }
 
   /** The visible parts of a moment: its wave or front, and First Light's spark and flash. */
@@ -1231,6 +1555,7 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
 
   return {
     hasSystem: systemView !== null,
+    hasLens: lens !== null,
 
     setRates(next: FieldRates): void {
       const budgetChanged = next.budget !== rates.budget;
@@ -1249,6 +1574,7 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
 
     setSky(stars: SkyStar[]): void {
       sky.setStars(stars);
+      lens?.invalidate();
     },
 
     setCloud(cloud: { seed: number; hue: number } | null): void {
@@ -1265,6 +1591,7 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       nebula.tint = hueColour(cloud.hue);
       // Faint on purpose: the cloud is the setting, not the subject.
       nebulaTarget = 0.42;
+      lens?.invalidate();
     },
 
     release(spec: ReleaseSpec): void {
@@ -1276,6 +1603,7 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       }
       releasingStar = spec.starId;
       sky.hold(spec.starId);
+      lens?.invalidate();
       release.start(spec, geo.coreRadius);
       // A supernova does not fade: the star is gone under the flash, all at once.
       if (spec.fate === 'supernova') presence = 0;
@@ -1295,9 +1623,35 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       const seen = (): void => options.onSight?.(kind);
       if (kind === 'nova') return sky.nova(seed, seen);
       if (kind === 'merger') return sky.merger(seed, seen);
+      // Heard rather than seen, so it comes with reduced motion too, as only a sound.
+      if (kind === 'heard') return sights.heard(sightFrame, seed, seen, rates.reducedMotion);
       // The rest are motion, and reduced motion leaves them out.
       if (rates.reducedMotion || !sightFrame) return false;
       return sights.start(kind, sightFrame, seed, seen);
+    },
+
+    setGalaxy(open: boolean, stars: GalaxyStar[], shape?: GalaxyShape): void {
+      galaxyOpen = open && galaxyView !== null;
+      const key = stars.map((star) => `${star.id}:${star.r.toFixed(4)}:${star.theta.toFixed(4)}`).join('|');
+      if (galaxyView && key !== galaxyKey) {
+        galaxyKey = key;
+        galaxyView.setStars(stars, shape);
+      }
+    },
+
+    hasGalaxy: galaxyView !== null,
+
+    setFuture(show: FutureShow | null, stars: FutureViewStar[]): void {
+      futureShow = show;
+      futureT = 0;
+      if (show) futureView.setShow(show, stars);
+      futureView.view.visible = show !== null;
+      // The show draws your stars itself, where the sky has them; the sky's own wait under it.
+      sky.setMine(show ? 0 : 1);
+    },
+
+    futureAt(t: number): void {
+      futureT = Math.max(0, t);
     },
 
     setSystem(open: boolean, planets: Planet[]): void {
@@ -1314,6 +1668,10 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
 
     destroy(): void {
       systemView?.destroy();
+      futureView.destroy();
+      jets.destroy();
+      galaxyView?.destroy();
+      lens?.destroy();
       resizeObserver.disconnect();
       app.stage.off('pointertap', onTap);
       app.destroy(true, { children: true });

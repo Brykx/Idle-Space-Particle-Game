@@ -1,4 +1,5 @@
 import { D } from './numbers';
+import { HOLE_LIMIT, holeSuns } from './hole';
 import type { GameState } from './state';
 import { UPGRADE_IDS } from './upgrades';
 import { STARDUST_LIST } from './sky';
@@ -477,6 +478,38 @@ export const ACHIEVEMENTS: Achievement[] = [
     name: 'Everything It Had',
     how: 'Take every card of the tree as far as it goes',
     test: (c) => STARDUST_LIST.every((def) => c.state.stardustLevels[def.id] >= def.maxLevel),
+  },
+
+  // --- the black hole: five at most, because each is two percent on everything else -------
+  {
+    id: 'nothingHolds',
+    name: 'Nothing Holds',
+    how: 'Feed a neutron star past the limit, and let it fall',
+    test: (c) => c.state.hole !== null,
+  },
+  {
+    id: 'heavierThanStars',
+    name: 'Heavier Than Any Star',
+    how: 'Feed your black hole past sixty suns',
+    test: (c) => (holeSuns(c.state) ?? 0) >= 60,
+  },
+  {
+    id: 'atTheCentre',
+    name: 'At the Centre',
+    how: 'Feed your black hole to a million suns',
+    test: (c) => (holeSuns(c.state) ?? 0) >= 1e6,
+  },
+  {
+    id: 'nothingMoreFalls',
+    name: 'Nothing More Falls In',
+    how: 'Feed your black hole to the end of its ladder',
+    test: (c) => (holeSuns(c.state) ?? 0) >= HOLE_LIMIT * (1 - 1e-9),
+  },
+  {
+    id: 'asPromised',
+    name: 'As Promised',
+    how: 'Let time pass until the last of your stars goes out',
+    test: (c) => c.state.stats.futuresWatched >= 1,
   },
 ];
 

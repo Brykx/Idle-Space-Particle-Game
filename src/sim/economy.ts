@@ -5,6 +5,7 @@ import { costScaleAt, stageIndexFor } from './stages';
 import { elementAt, elementTierFor, nextRequirement } from './elements';
 import { skyMultiplier, treeEffects } from './sky';
 import { TRAIT_DEFS, capOf, isSpent, remainingOf } from './clouds';
+import { feedHole } from './hole';
 import {
   REBASED_UPGRADE_IDS,
   UPGRADE_LIST,
@@ -482,6 +483,8 @@ export function tick(s: GameState, dt: number): void {
 
   const rates = deriveRates(s);
   s.playTime += dt;
+  // Whatever is falling into the hole. Closed-form, so this is exact however long `dt` is.
+  feedHole(s, dt);
 
   // Between stars, and after one has finished, time passes and nothing else happens. That
   // stillness is deliberate. Achievements are still checked: an absence can earn the ones

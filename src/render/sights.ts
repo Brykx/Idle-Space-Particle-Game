@@ -1,4 +1,4 @@
-import { Container, Sprite, type Texture } from 'pixi.js';
+import { Container, Graphics, Sprite, type Texture } from 'pixi.js';
 import { quadMesh, setRgb, type QuadMesh } from './impostor';
 import { SPIN, WANDERER_FRAGMENT, viewToBody, type StruckKind } from './shading';
 import { RING_RADIUS } from './nebula';
@@ -21,7 +21,7 @@ import type { BodyKind } from '../sim/stages';
  * down. One that never got that far was never seen.
  */
 
-export type FieldSight = 'comet' | 'meteors' | 'flare' | 'wanderer' | 'swallowed' | 'impact';
+export type FieldSight = 'comet' | 'meteors' | 'flare' | 'wanderer' | 'swallowed' | 'impact' | 'torn';
 
 export interface SightTextures {
   /** A point with soft wings, 256 pixels across. */
@@ -85,6 +85,11 @@ export interface SightsLayer {
    * enough of it is on screen to have been seen.
    */
   start(kind: FieldSight, f: SightFrame, seed: number, onSeen: () => void): boolean;
+  /**
+   * Two black holes becoming one, far off: nothing to see but a ripple through space, which the
+   * chirp the game plays with it is the point of. With reduced motion, not even the ripple.
+   */
+  heard(f: SightFrame | null, seed: number, onSeen: () => void, reducedMotion: boolean): boolean;
   /** Stop whatever is showing, at once: reduced motion has been turned on. */
   clear(): void;
   frame(dt: number, f: SightFrame): void;
@@ -340,7 +345,74 @@ interface Ejectum {
   colour: number;
 }
 
-type Sight = Comet | Stream | Flare | Wanderer | Impact;
+// --- a star torn apart ----------------------------------------------------------------
+//
+// A star on a parabola that passes too close to the hole. On the way in the tides stretch it
+// along its path; at its nearest it comes apart into a stream. The pieces leave with a spread
+// of energies: about half are bound and swing back round to fall in, the rest are flung out
+// for good. Where the returning stream crosses itself there is a flash, and the disc lights
+// and then fades, as t^-5/3, the way the light of every one seen so far has.
+
+/** Seconds from the edge of the screen to the star's nearest pass. */
+const TORN_APPROACH = 9;
+const TORN_DEBRIS = 72;
+/** Seconds the disc takes to fade after the stream falls back: long, and slower and slower. */
+const TORN_GLOW = 90;
+const TORN_STAR = 0xfff4e0;
+const TORN_DEBRIS_COLOUR = 0xffe2c4;
+
+interface Debris {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  /** Bound pieces come back round; the rest leave. */
+  bound: boolean;
+  /** Seconds since it fell in, or -1 while it is still out there. */
+  gone: number;
+}
+
+interface Torn {
+  kind: 'torn';
+  t: number;
+  /** The parabola it arrives on, as the comet's. */
+  q: number;
+  cos: number;
+  sin: number;
+  sense: number;
+  t0: number;
+  from: number;
+  /** The hole's pull, in the parabola's own units: GM = 2 q^3 / t0^2. */
+  gm: number;
+  /** Seconds since it came apart, or -1 before. */
+  apart: number;
+  debris: Debris[];
+  /** Seconds since the stream first fell back across itself, or -1 before. */
+  returned: number;
+  /** Where it did, on screen. */
+  crossX: number;
+  crossY: number;
+  seen: boolean;
+  onSeen: () => void;
+}
+
+/** Two holes far off, becoming one: the wavefronts of the ripple, and when each was sent. */
+interface Heard {
+  t: number;
+  /** Where the ripple comes from, well off the screen. */
+  x: number;
+  y: number;
+  speed: number;
+  still: boolean;
+  seen: boolean;
+  onSeen: () => void;
+}
+
+/** Seconds the chirp takes, which the wavefronts are sent over, closer and closer together. */
+const HEARD_CHIRP = 1.6;
+const HEARD_FRONTS = 7;
+
+type Sight = Comet | Stream | Flare | Wanderer | Impact | Torn;
 
 const STREAKS = 16;
 
@@ -405,12 +477,23 @@ export function createSights(textures: SightTextures, options: { shaders: boolea
   const ejectaSprites = Array.from({ length: EJECTA }, () => sprite(textures.streak, 0, 0.5));
   const ejecta: Ejectum[] = [];
 
+  // The star the hole tears apart, the stream it becomes, and the flash where it falls back.
+  const tornStar = sprite(textures.glare);
+  const tornDebris = Array.from({ length: TORN_DEBRIS }, () => sprite(textures.streak, 0, 0.5));
+  const tornFlash = sprite(textures.glare);
+  // The ripple of two holes merging far off: thin circles, redrawn as they pass.
+  const ripple = new Graphics();
+  ripple.blendMode = 'add';
+  let heardState: Heard | null = null;
+
   for (const part of cometParts) back.addChild(part);
   for (const s of streaks) back.addChild(s.streak, s.head);
   if (planet) back.addChild(planet.mesh);
   front.addChild(roots, loop, fallRipple, fallFlash);
   for (const f of fragments) front.addChild(f.streak, f.head);
   front.addChild(strikeFlash, ...ejectaSprites);
+  back.addChild(tornStar, ...tornDebris);
+  front.addChild(tornFlash, ripple);
 
   let sight: Sight | null = null;
   /** The running sight's own random draws, for what it decides as it goes. */
@@ -444,8 +527,200 @@ export function createSights(textures: SightTextures, options: { shaders: boolea
       f.streak.visible = false;
       f.head.visible = false;
     }
+    tornStar.visible = false;
+    for (const d of tornDebris) d.visible = false;
+    tornFlash.visible = false;
     wake = null;
     glow = 0;
+  }
+
+  function startTorn(f: SightFrame, next: () => number, onSeen: () => void): Torn | null {
+    // Only a black hole tears a star apart and leaves nothing to strike.
+    if (f.body !== 'hole') return null;
+    // Its nearest pass beside the hole and a little towards you, so it comes apart in view
+    // rather than behind the shadow.
+    const left = next() < 0.5;
+    const lean = -0.2 + next() * 0.65;
+    const angle = left ? Math.PI - lean : lean;
+    const c = {
+      // Inside the reach of the tides, outside the shadow: close enough to come apart.
+      q: f.radius * (1.9 + next() * 0.6),
+      cos: Math.cos(angle),
+      sin: Math.sin(angle),
+      sense: next() < 0.5 ? -1 : 1,
+    };
+    const outside = (d: number): boolean => {
+      const p = cometAt(c, d);
+      const x = f.centreX + p.x;
+      const y = f.centreY + p.y * f.squash;
+      return x < -60 || x > f.width + 60 || y < -60 || y > f.height + 60;
+    };
+    let dIn = 0;
+    while (dIn > -30 && !outside(dIn)) dIn -= 0.02;
+    const t0 = TORN_APPROACH / (barkerTime(0) - barkerTime(dIn));
+    // Each piece leaves the nearest point with the star's speed scaled a little up or down:
+    // below parabolic it is bound and comes back round, above it leaves for good.
+    const vPeri = (2 * c.q) / t0;
+    const debris: Debris[] = Array.from({ length: TORN_DEBRIS }, (_, i) => {
+      const bound = i % 2 === 0;
+      const scale = bound ? 0.62 + next() * 0.3 : 1.05 + next() * 0.35;
+      return { x: 0, y: 0, vx: 0, vy: vPeri * scale, bound, gone: -1 };
+    });
+    return {
+      kind: 'torn',
+      t: 0,
+      ...c,
+      t0,
+      from: barkerTime(dIn),
+      gm: (2 * c.q * c.q * c.q) / (t0 * t0),
+      apart: -1,
+      debris,
+      returned: -1,
+      crossX: 0,
+      crossY: 0,
+      seen: false,
+      onSeen,
+    };
+  }
+
+  /** The disc's light after the stream falls back: up quickly, then down as t^-5/3. */
+  function tornGlow(tn: Torn): number {
+    if (tn.returned < 0) return 0;
+    const rise = smoothstep(0, 1.2, tn.returned);
+    return rise * Math.pow(1 + tn.returned / 2.5, -5 / 3);
+  }
+
+  function frameTorn(tn: Torn, dt: number, f: SightFrame): boolean {
+    tn.t += dt;
+    const level = (1 - f.dim) * f.presence;
+    const toScreen = (x: number, y: number): [number, number] => [f.centreX + x, f.centreY + y * f.squash];
+
+    if (tn.apart < 0) {
+      // Still whole, on its way in.
+      const tau = tn.from + tn.t / tn.t0;
+      const d = barker(tau);
+      const p = cometAt(tn, d);
+      const r = Math.hypot(p.x, p.y) || 1;
+      const [x, y] = toScreen(p.x, p.y);
+      // The tides stretch it along its path the nearer it gets.
+      const stretch = Math.min(6, 1 + 4 * Math.pow(tn.q / r, 3));
+      tornStar.visible = level > 0.003;
+      tornStar.position.set(x, y);
+      tornStar.rotation = Math.atan2(p.vy * f.squash, p.vx);
+      tornStar.scale.set(0.3 * stretch, 0.3 / Math.sqrt(stretch));
+      tornStar.tint = TORN_STAR;
+      tornStar.alpha = level * smoothstep(0, 1.5, tn.t);
+      place([tornStar], p.y > 0);
+      if (d >= 0) {
+        // Its nearest: it comes apart, every piece starting from here.
+        tn.apart = 0;
+        tornStar.visible = false;
+        const ux = tn.cos;
+        const uy = tn.sin;
+        for (const piece of tn.debris) {
+          const speed = piece.vy;
+          // Along the path, which at the nearest point is square to the radius.
+          const tx = -uy * tn.sense;
+          const ty = ux * tn.sense;
+          piece.x = p.x;
+          piece.y = p.y;
+          piece.vx = tx * speed;
+          piece.vy = ty * speed;
+        }
+        if (!tn.seen) {
+          tn.seen = true;
+          tn.onSeen();
+        }
+      }
+      return true;
+    }
+
+    tn.apart += dt;
+    // The pieces, under the hole's pull, in a few small steps a frame: they pass close.
+    let live = 0;
+    tn.debris.forEach((piece, i) => {
+      const s = tornDebris[i] as Sprite;
+      if (piece.gone < 0) {
+        const steps = 4;
+        const h = dt / steps;
+        for (let k = 0; k < steps && piece.gone < 0; k++) {
+          const r2 = piece.x * piece.x + piece.y * piece.y;
+          const r = Math.sqrt(r2) || 1;
+          const a = -tn.gm / (r2 * r);
+          piece.vx += a * piece.x * h;
+          piece.vy += a * piece.y * h;
+          piece.x += piece.vx * h;
+          piece.y += piece.vy * h;
+          const out = Math.hypot(piece.x, piece.y);
+          // Swallowed at the edge of the disc, never seen to cross; and a bound piece coming back
+          // round falls in where the stream crosses itself, near where the star came apart.
+          if (out < f.radius * 1.15 || (piece.bound && tn.apart > 0.6 && out < tn.q * 1.05)) piece.gone = 0;
+        }
+        // The first piece back marks where the stream crosses itself.
+        if (piece.bound && piece.gone === 0 && tn.returned < 0) {
+          tn.returned = 0;
+          [tn.crossX, tn.crossY] = toScreen(piece.x, piece.y);
+        }
+      } else {
+        piece.gone += dt;
+      }
+      const [x, y] = toScreen(piece.x, piece.y);
+      const fade = piece.gone < 0 ? 1 : Math.exp(-piece.gone / 0.4);
+      const away = Math.hypot(x - f.centreX, y - f.centreY) > f.viewRadius * 1.1;
+      const shown = fade > 0.02 && !away && tn.apart < 40;
+      s.visible = shown && level > 0.003;
+      if (shown) live += 1;
+      if (!s.visible) return;
+      const speed = Math.hypot(piece.vx, piece.vy * f.squash);
+      s.position.set(x, y);
+      s.rotation = Math.atan2(-piece.vy * f.squash, -piece.vx);
+      s.scale.set((Math.min(120, speed * 0.12) + 14) / 256, 0.42);
+      s.tint = TORN_DEBRIS_COLOUR;
+      s.alpha = level * 0.75 * fade * (1 - smoothstep(25, 40, tn.apart));
+    });
+
+    // The flash where the stream falls back across itself, and the disc's light after it.
+    if (tn.returned >= 0) {
+      tn.returned += dt;
+      const flashAlpha = Math.exp(-tn.returned / 0.9) * level;
+      tornFlash.visible = flashAlpha > 0.003;
+      tornFlash.position.set(tn.crossX, tn.crossY);
+      tornFlash.scale.set((f.radius * 3.2) / 128);
+      tornFlash.tint = TORN_DEBRIS_COLOUR;
+      tornFlash.alpha = flashAlpha;
+    }
+    glow = tornGlow(tn) * 0.9;
+    // Over when the stream has gone and the disc has all but faded, or after the longest glow.
+    const fading = tn.returned >= 0 ? tn.returned < TORN_GLOW && glow > 0.02 : tn.apart < 30;
+    return live > 0 || fading;
+  }
+
+  function frameHeard(h: Heard, dt: number, f: SightFrame | null): void {
+    h.t += dt;
+    if (!h.seen && h.t > HEARD_CHIRP) {
+      h.seen = true;
+      h.onSeen();
+    }
+    ripple.clear();
+    if (h.still || !f) {
+      if (h.t > HEARD_CHIRP + 2) heardState = null;
+      return;
+    }
+    // The fronts were sent closer and closer together as the two closed, and each crosses the
+    // screen at the same speed. They are barely there: a ripple in space, not in light.
+    let any = false;
+    for (let k = 0; k < HEARD_FRONTS; k++) {
+      const sent = HEARD_CHIRP * (1 - Math.pow(1 - k / (HEARD_FRONTS - 1), 0.55));
+      const age = h.t - sent;
+      if (age <= 0) continue;
+      const radius = age * h.speed;
+      const far = Math.hypot(h.x - f.centreX, h.y - f.centreY) + f.viewRadius;
+      if (radius > far) continue;
+      any = true;
+      const strength = 0.05 + 0.07 * (k / (HEARD_FRONTS - 1));
+      ripple.circle(h.x, h.y, radius).stroke({ width: 1.5 + k * 0.25, color: 0xcfd9ff, alpha: strength * (1 - f.dim) });
+    }
+    if (!any && h.t > HEARD_CHIRP) heardState = null;
   }
 
   function startWanderer(f: SightFrame, next: () => number, swallowed: boolean, onSeen: () => void): Wanderer | null {
@@ -962,6 +1237,7 @@ export function createSights(textures: SightTextures, options: { shaders: boolea
       else if (kind === 'meteors') sight = startStream(f, next, onSeen);
       else if (kind === 'wanderer' || kind === 'swallowed') sight = startWanderer(f, next, kind === 'swallowed', onSeen);
       else if (kind === 'impact') sight = startImpact(f, next, onSeen);
+      else if (kind === 'torn') sight = startTorn(f, next, onSeen);
       else {
         sight = {
           kind: 'flare',
@@ -978,12 +1254,15 @@ export function createSights(textures: SightTextures, options: { shaders: boolea
 
     clear(): void {
       sight = null;
+      heardState = null;
+      ripple.clear();
       hideAll();
       ejecta.length = 0;
       flash.age = Infinity;
     },
 
     frame(dt: number, f: SightFrame): void {
+      if (heardState) frameHeard(heardState, dt, f);
       // A scar fades on its own clock, whatever else is happening.
       for (let i = scars.length - 1; i >= 0; i--) {
         const scar = scars[i] as Scar;
@@ -1009,6 +1288,9 @@ export function createSights(textures: SightTextures, options: { shaders: boolea
           break;
         case 'flare':
           going = frameFlare(sight, dt, f);
+          break;
+        case 'torn':
+          going = frameTorn(sight, dt, f);
           break;
       }
       // A flare needs its star: if the star goes, so does the flare.
@@ -1036,6 +1318,25 @@ export function createSights(textures: SightTextures, options: { shaders: boolea
 
     glow(): number {
       return glow;
+    },
+
+    heard(f: SightFrame | null, seed: number, onSeen: () => void, reducedMotion: boolean): boolean {
+      if (heardState || sight) return false;
+      const next = random(seed);
+      const angle = next() * Math.PI * 2;
+      const width = f?.width ?? 1000;
+      const height = f?.height ?? 640;
+      const reach = Math.hypot(width, height);
+      heardState = {
+        t: 0,
+        x: width / 2 + Math.cos(angle) * reach * 1.3,
+        y: height / 2 + Math.sin(angle) * reach * 1.3,
+        speed: reach * 0.9,
+        still: reducedMotion,
+        seen: false,
+        onSeen,
+      };
+      return true;
     },
 
     destroy(): void {

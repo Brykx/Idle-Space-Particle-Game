@@ -476,15 +476,19 @@ export const STAGES: Stage[] = [
     threshold: null,
     blurb: 'Past the Tolman-Oppenheimer-Volkoff limit, nothing holds. Not even light leaves.',
     analogue: 'beyond 2.3 solar masses',
-    look: { body: 'hole', core: 0x1a1626, particle: 0xd8b8ff, scale: 0.45,
-      particleSize: 1.35,
+    // What falls into a hole is not rock but plasma: additive grit, in the amber of the disc's outer
+    // edge, going round the way the disc does and taken in at its edge without landing. The scale is
+    // the shadow's (the disc reaches three times further), and the tilt puts the inclination at 74
+    // degrees, where the far side of the disc lifts clear over the shadow.
+    look: { body: 'hole', core: 0x1a1626, particle: 0xffbe78, scale: 0.21,
+      particleSize: 1.3,
       particleCount: 1.0,
-      orbit: [0.08, 0.2],
-      drag: 0.8,
+      orbit: [0.55, 0.8],
+      drag: 0.25,
       lifetime: 10,
       width: 0.8,
-      grain: 'rock',
-      tilt: 0.8,
+      grain: 'grit',
+      tilt: 1,
     },
   },
 ];

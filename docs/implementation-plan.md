@@ -359,6 +359,11 @@ nobody has asked for yet.
 
 ### Phase 6 — The black hole (~3 days)
 
+> **Built, differently.** Not a second prestige: the hole is made from a neutron star in your
+> sky, never leaves, and pays in sky rather than numbers. Singularities, Hawking income, jets
+> on a timer and time dilation as a multiplier were all cut, for the reasons in
+> `black-hole.md`, which is what was built. What follows is the plan as it was.
+
 Second prestige. Accrete past the TOV limit, reset Stardust for Singularities, and unlock
 *mechanics* rather than numbers: Hawking radiation as offline income, relativistic jets as an
 active layer that is not clicking, time dilation as a literal simulation-speed multiplier, and

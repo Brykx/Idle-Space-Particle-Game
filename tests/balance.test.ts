@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { compareTraits, runCareer, runPacing, type PacingResult, type ShapeSample } from '../tools/balance';
+import { compareTraits, runCareer, runHoleCareer, runPacing, type PacingResult, type ShapeSample } from '../tools/balance';
+import { HOLE_CLASSES } from '../src/sim/hole';
 import { initialState } from '../src/sim/state';
 import { isRunning, tick } from '../src/sim/economy';
 import { BASE_PACE, firstCloud } from '../src/sim/clouds';
@@ -199,5 +200,50 @@ describe('a career', () => {
     // the tree still wants and the sky's bonus is full, so speed here rewards no one for
     // hovering. The floor is that it is still a ladder you watch, not a flash.
     expect(atEnd('redDwarf', BASE_PACE[0] * 1.12), 'a red dwarf').toBeGreaterThan(90);
+  });
+});
+
+describe('the black hole', () => {
+  const dayOf = (id: string, career: ReturnType<typeof runHoleCareer>) =>
+    career.classDays[HOLE_CLASSES.findIndex((c) => c.id === id)] ?? Infinity;
+
+  /**
+   * Fed whenever it can be, by someone looking in four times a day: First Dark comes within a
+   * day of the first blue giant, the galaxy (Supermassive) in the third week, and the end of
+   * the ladder a month in. Fed less eagerly it only comes later, never sooner.
+   */
+  const eager = runHoleCareer({ policy: 'first' });
+  const summit = runHoleCareer({ policy: 'summit' });
+
+  it('is made within a day of the first neutron star', () => {
+    expect(eager.firstDark - eager.firstOfClass[5]!).toBeLessThan(1);
+    expect(eager.firstDark).toBeGreaterThan(7);
+  });
+
+  it('becomes a galaxy in the third week, and reaches the end of its ladder about a month in', () => {
+    expect(dayOf('supermassiveHole', eager)).toBeGreaterThan(16);
+    expect(dayOf('supermassiveHole', eager)).toBeLessThan(24);
+    expect(eager.limit).toBeGreaterThan(25);
+    expect(eager.limit).toBeLessThan(35);
+    // Fed from the summit instead, it starts later and still ends inside the season.
+    expect(summit.firstDark).toBeGreaterThan(eager.firstDark);
+    expect(summit.limit).toBeLessThan(40);
+  });
+
+  it('climbs every class in order, with no wall in the middle', () => {
+    const days = eager.classDays;
+    for (let i = 1; i < days.length; i++) expect(days[i]!).toBeGreaterThanOrEqual(days[i - 1]!);
+    for (let i = 2; i < days.length; i++) {
+      const gap = days[i]! - days[i - 1]!;
+      const before = days[i - 1]! - days[i - 2]!;
+      // A day's slack: the early classes take hours, and a calendar rounds to check-ins.
+      expect(gap).toBeLessThan(2.5 * before + 1);
+    }
+  });
+
+  it('takes about as long from First Dark to the end for someone looking in twice a day', () => {
+    const twice = runHoleCareer({ policy: 'first', checkIns: [8, 20] });
+    const climb = (c: typeof eager) => c.limit - c.firstDark;
+    expect(climb(twice)).toBeLessThan(1.5 * climb(eager));
   });
 });

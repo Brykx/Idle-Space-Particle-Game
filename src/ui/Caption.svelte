@@ -15,10 +15,10 @@
   The margin is one caption, the way a picture on a wall has one: what it is, how much of it,
   and roughly what comes next. Everything else is in the sheet, which you summon.
 -->
-<section class="caption" data-testid="caption">
+<section class="caption" class:watching={view.futureOpen} data-testid="caption">
   <button class="what" onclick={() => onopen()} title="Open the sheet">
-    <span class="stage-name">{view.choosing ? 'Between stars' : view.stageName}</span>
-    {#if !view.choosing}
+    <span class="stage-name">{view.subject === 'none' ? 'Between stars' : view.stageName}</span>
+    {#if view.subject !== 'none'}
       <span class="mass num">{view.mass}</span>
     {/if}
   </button>
@@ -51,6 +51,31 @@
     </p>
   {/if}
 
+  <!-- From Supermassive, the band across your sky turns out to be a galaxy, with the hole at its heart. -->
+  {#if view.galaxyAvailable}
+    <p class="fork galaxy">
+      <button
+        class="fork-option"
+        data-testid="galaxy-toggle"
+        aria-pressed={view.galaxyOpen}
+        onclick={() => game.toggleGalaxy()}>{view.galaxyOpen ? 'Back to the hole' : 'Its galaxy'}</button
+      >
+    </p>
+  {/if}
+
+  <!-- Round the hole, the far future of your sky: two and a half minutes, left whenever you like. -->
+  {#if view.futureAvailable}
+    <p class="fork future">
+      <button
+        class="fork-option"
+        data-testid="future-toggle"
+        aria-pressed={view.futureOpen}
+        onclick={() => (view.futureOpen ? game.backToNow() : game.letTimePass())}
+        >{view.futureOpen ? 'Back to now' : 'Let time pass'}</button
+      >
+    </p>
+  {/if}
+
   <!-- From First Light on, the star's planets: the view steps back to see them, and in again. -->
   {#if view.systemAvailable}
     <p class="fork system">
@@ -63,8 +88,14 @@
     </p>
   {/if}
 
-  {#if view.choosing}
-    <button class="pill" data-testid="caption-choose" onclick={() => onopen('sky')}>Choose a cloud</button>
+  {#if view.moment === 'collapse'}
+    <!-- Nothing to press while it falls. -->
+  {:else if view.held}
+    <button class="pill" data-testid="caption-fall" onclick={() => onopen('sky')}>Let it fall…</button>
+  {:else if view.choosing}
+    <button class="pill" data-testid="caption-choose" onclick={() => onopen('sky')}
+      >{view.feedingOffers.length > 0 ? 'Choose what comes next' : 'Choose a cloud'}</button
+    >
   {:else if view.complete}
     <button class="pill" data-testid="caption-release" onclick={() => onopen('sky')}>Let it go…</button>
   {:else if view.beginnable}
@@ -88,6 +119,15 @@
 
   .caption > * {
     pointer-events: auto;
+  }
+
+  /* While the far future runs, the caption steps back with the present; its way back stays. */
+  .caption.watching .what,
+  .caption.watching .hairline,
+  .caption.watching .next,
+  .caption.watching .pill {
+    opacity: 0.25;
+    transition: opacity 2.4s ease;
   }
 
   .what {

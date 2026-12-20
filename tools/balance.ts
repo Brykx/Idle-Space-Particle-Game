@@ -13,6 +13,16 @@ import {
 } from '../src/sim/sky';
 import { TRAITS, ceilingClassOf, ceilingStageOf, type Cloud, type Trait } from '../src/sim/clouds';
 import { REACHABLE_ELEMENTS } from '../src/sim/elements';
+import {
+  HOLE_CLASSES,
+  HOLE_LIMIT,
+  NEUTRON_HOURS,
+  chooseFeeding,
+  closeFeeding,
+  feedingOffers,
+  holeSuns,
+  letItFall,
+} from '../src/sim/hole';
 
 /**
  * Headless pacing sim.
@@ -369,6 +379,140 @@ export function runCareer(options: CareerOptions = {}): Career {
   return { stars: result, firstOfClass, treeFull };
 }
 
+// ---------------------------------------------------------------------------- the hole
+
+/**
+ * When a player feeds the hole rather than making a star.
+ *
+ * - `first`: whenever a feeding is on offer. The fastest the hole can climb.
+ * - `summit`: stars until the first blue supergiant, then feedings.
+ * - `alternate`: a star, then a feeding, and so on.
+ */
+export type HolePolicy = 'first' | 'summit' | 'alternate';
+
+export interface HoleCareer {
+  /** Day each class of star was first let go, M first. */
+  firstOfClass: number[];
+  treeFull: number;
+  /** Day the first neutron star was let fall. */
+  firstDark: number;
+  /** Day the hole first reached each of its classes. */
+  classDays: number[];
+  /** Day it reached the end of its ladder. */
+  limit: number;
+  stars: number;
+  feedings: number;
+  /** Of the time from First Dark to the limit, the share something was falling in. */
+  fedFraction: number;
+}
+
+export interface HoleCareerOptions {
+  policy?: HolePolicy;
+  cloudPolicy?: CloudPolicy;
+  checkIns?: readonly number[];
+  step?: number;
+  /** Stop here if the limit has not been reached. */
+  days?: number;
+}
+
+/**
+ * A career with a hole in it: stars as `runCareer` makes them, and between them, feedings.
+ *
+ * A feeding is chosen at a check-in by when the player will next be back: the longest on offer
+ * that ends by then, or the shortest if none does. The first one, a neutron star's, reaches
+ * the limit and waits there; it is let fall at the next check-in. Feedings are closed-form, so
+ * each is one tick however long it is.
+ */
+export function runHoleCareer(options: HoleCareerOptions = {}): HoleCareer {
+  const { policy = 'first', cloudPolicy = 'largest', checkIns = DEFAULT_CHECK_INS, step = 2, days = 60 } = options;
+  const s = initialState(0);
+  const firstOfClass = [Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity];
+  const classDays = HOLE_CLASSES.map(() => Infinity);
+  let treeFull = Infinity;
+  let firstDark = Infinity;
+  let limit = Infinity;
+  let stars = 0;
+  let feedings = 0;
+  let fed = 0;
+  let lastWasFeeding = false;
+  let clock = (checkIns[0] ?? 8) * 3600;
+
+  const noteHole = (): void => {
+    const suns = s.hole ? (holeSuns(s) ?? s.hole.suns) : 0;
+    HOLE_CLASSES.forEach((c, i) => {
+      if (classDays[i] === Infinity && s.hole && suns >= c.from * (1 - 1e-9)) classDays[i] = clock / 86400;
+    });
+    if (limit === Infinity && suns >= HOLE_LIMIT * (1 - 1e-9)) limit = clock / 86400;
+  };
+
+  while (clock < days * 86400 && limit === Infinity) {
+    const offers = feedingOffers(s);
+    const feed =
+      offers.length > 0 &&
+      (policy === 'first' || (policy === 'summit' && firstOfClass[6]! < Infinity) || (policy === 'alternate' && !lastWasFeeding));
+
+    if (feed) {
+      const gap = nextCheckIn(clock + 1, checkIns) - clock;
+      let pick = 0;
+      offers.forEach((offer, i) => {
+        if (offer.hours * 3600 <= gap + 60 && offer.hours > (offers[pick]?.hours ?? 0)) pick = i;
+      });
+      chooseFeeding(s, pick);
+      feedings += 1;
+      if (!s.hole) {
+        // To the limit, where it waits for the next check-in to be let fall.
+        tick(s, NEUTRON_HOURS * 3600 + 1);
+        fed += NEUTRON_HOURS * 3600;
+        clock = nextCheckIn(clock + NEUTRON_HOURS * 3600, checkIns);
+        letItFall(s, 0);
+        firstDark = clock / 86400;
+        noteHole();
+      }
+      const f = s.feeding;
+      const left = f ? f.length - f.fed : 0;
+      tick(s, left);
+      fed += left;
+      clock = nextCheckIn(clock + left, checkIns);
+      closeFeeding(s);
+      noteHole();
+      lastWasFeeding = true;
+      continue;
+    }
+
+    // A star, as `runCareer` makes them.
+    if (!s.cloud) chooseByPolicy(s, cloudPolicy);
+    const started = s.playTime;
+    while (isRunning(s) && s.playTime - started < 30 * 86400) {
+      tick(s, step);
+      openWhatCanBeOpened(s);
+    }
+    clock = nextCheckIn(clock + (s.playTime - started), checkIns);
+    const done = release(s, 0);
+    if (!done) break;
+    spendStardust(s);
+    stars += 1;
+    const classIndex = classIndexOf(stageIndexById(done.star.stage));
+    if (classIndex >= 0 && firstOfClass[classIndex] === Infinity) firstOfClass[classIndex] = clock / 86400;
+    if (treeFull === Infinity && STARDUST_LIST.every((def) => s.stardustLevels[def.id] >= def.maxLevel)) {
+      treeFull = clock / 86400;
+    }
+    noteHole();
+    lastWasFeeding = false;
+  }
+
+  const span = (Math.min(limit, clock / 86400) - firstDark) * 86400;
+  return {
+    firstOfClass,
+    treeFull,
+    firstDark,
+    classDays,
+    limit,
+    stars,
+    feedings,
+    fedFraction: span > 0 && Number.isFinite(span) ? Math.min(1, fed / span) : 0,
+  };
+}
+
 /**
  * The four kinds of cloud, side by side: the same star, the same tree, the same pace, a
  * different character. They are meant to be near-equal — a preference, not a quiz — and this
@@ -445,6 +589,25 @@ function main(): void {
         career.firstOfClass.map((d, i) => `${classes[i]} ${Number.isFinite(d) ? d.toFixed(1) : '-'}`).join('  ') +
         `   tree full: day ${Number.isFinite(career.treeFull) ? career.treeFull.toFixed(1) : '-'}`,
     );
+  }
+
+  for (const [policy, checkIns] of [
+    ['first', DEFAULT_CHECK_INS],
+    ['summit', DEFAULT_CHECK_INS],
+    ['alternate', DEFAULT_CHECK_INS],
+    ['first', [8, 20]],
+  ] as const) {
+    const hole = runHoleCareer({ policy, checkIns });
+    const day = (d: number) => (Number.isFinite(d) ? d.toFixed(1) : '-');
+    console.log(
+      `\n  the hole, ${policy === 'first' ? 'fed whenever it can be' : policy === 'summit' ? 'fed from the first O star' : 'a star, then a feeding'}` +
+        ` — checking in at ${checkIns.join(', ')}h\n`,
+    );
+    console.log(
+      `  first B ${day(hole.firstOfClass[5]!)}   first O ${day(hole.firstOfClass[6]!)}   tree full ${day(hole.treeFull)}   First Dark ${day(hole.firstDark)}`,
+    );
+    console.log('  ' + HOLE_CLASSES.map((c, i) => `${c.name.replace(' Black Hole', '')} ${day(hole.classDays[i]!)}`).join('  ') + `  limit ${day(hole.limit)}`);
+    console.log(`  ${hole.stars} stars, ${hole.feedings} feedings, fed ${(hole.fedFraction * 100).toFixed(0)}% of the time after First Dark`);
   }
 
   const rates = deriveRates(s);

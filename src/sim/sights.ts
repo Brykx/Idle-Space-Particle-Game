@@ -1,5 +1,6 @@
 import { stageAt, stageIndexFor } from './stages';
 import type { GameState } from './state';
+import { holeSuns } from './hole';
 
 /**
  * Rare sights: things that pass through by themselves, now and then, for whoever is watching.
@@ -17,7 +18,17 @@ import type { GameState } from './state';
  * while, ten hours of watching or so, and the Journal does not name them until they have come.
  */
 
-export type SightKind = 'meteors' | 'comet' | 'wanderer' | 'impact' | 'flare' | 'nova' | 'swallowed' | 'merger';
+export type SightKind =
+  | 'meteors'
+  | 'comet'
+  | 'wanderer'
+  | 'impact'
+  | 'flare'
+  | 'nova'
+  | 'swallowed'
+  | 'merger'
+  | 'torn'
+  | 'heard';
 
 /** Rare, or once in a long while: the second kind are not named in the Journal until seen. */
 export type SightTier = 'rare' | 'rarest';
@@ -33,6 +44,8 @@ export interface SightDef {
   /** Whether it is motion. Reduced motion leaves these out. */
   moves: boolean;
   tier: SightTier;
+  /** It can only happen once there is a black hole, and the Journal keeps quiet about it until then. */
+  needsHole?: boolean;
 }
 
 export const SIGHT_LIST: readonly SightDef[] = [
@@ -100,7 +113,33 @@ export const SIGHT_LIST: readonly SightDef[] = [
     moves: false,
     tier: 'rarest',
   },
+  {
+    kind: 'torn',
+    name: 'A star, torn apart',
+    about: 'A star that came too close to the hole. Half of it fell back and lit the disc; the rest was flung away.',
+    every: 3000,
+    moves: true,
+    tier: 'rare',
+    needsHole: true,
+  },
+  {
+    kind: 'heard',
+    name: 'Two black holes, becoming one',
+    about: 'Nothing to see: a ripple in space itself, rising as they close. First heard on 14 September 2015.',
+    every: 36000,
+    moves: false,
+    tier: 'rarest',
+    needsHole: true,
+  },
 ];
+
+/**
+ * Where a star can be torn apart rather than swallowed whole: heavy enough for the tides to win
+ * (a heavy black hole and up) and below the Hills mass, about a hundred million suns, past which
+ * a star like the Sun crosses the horizon before the tides can pull it apart, with no flare.
+ */
+export const TORN_FROM = 60;
+export const HILLS_MASS = 1e8;
 
 /** The bodies with a surface to strike: rock, a world, and the cloud decks of a giant or a brown dwarf. */
 const STRUCK: ReadonlySet<string> = new Set(['rock', 'world', 'gas', 'ember']);
@@ -124,9 +163,15 @@ export type SightLog = Partial<Record<SightKind, SightRecord>>;
 
 /** The sights that can happen now: what is in the field decides. */
 export function possibleSights(s: GameState, reducedMotion: boolean): SightKind[] {
-  const body = s.cloud ? stageAt(stageIndexFor(s.totalMassEver)).look.body : null;
+  // Between stars the middle holds the hole, or a neutron star being fed, or nothing.
+  const body = s.cloud ? stageAt(stageIndexFor(s.totalMassEver)).look.body : s.hole ? 'hole' : s.feeding ? 'remnant' : null;
+  const suns = holeSuns(s) ?? 0;
   return SIGHT_LIST.filter((def) => {
     if (reducedMotion && def.moves) return false;
+    // Two holes far off, heard rather than seen: anywhere, once you have one of your own.
+    if (def.kind === 'heard') return s.hole !== null;
+    // Torn by the tides, between a heavy hole and the Hills mass.
+    if (def.kind === 'torn') return body === 'hole' && suns >= TORN_FROM && suns < HILLS_MASS;
     // The sky is always there, even between stars.
     if (def.kind === 'nova' || def.kind === 'merger') return true;
     // Only a star has a limb to throw gas from, or the pull to swallow a planet whole.

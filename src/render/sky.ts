@@ -78,6 +78,11 @@ export interface SkyLayer {
   /** 0..1, how far the whole sky is dimmed. First Light darkens it, briefly. */
   setDim(dim: number): void;
   /**
+   * 0..1, how much of your own stars shows. The far future draws them itself while it runs, in
+   * the same places, so the sky's own are hidden underneath it rather than shown twice.
+   */
+  setMine(level: number): void;
+  /**
    * A nova: one of the faint stars in the background flaring up for a while. False if one is
    * already showing. `onSeen` is called once, at its brightest.
    */
@@ -94,6 +99,12 @@ export interface SkyLayer {
    * however slowly the frames do.
    */
   frame(dt: number, reducedMotion: boolean, wallDt?: number): void;
+  /**
+   * Whether the last frame changed anything but the sky's slow turn: a star arriving or fading
+   * in, a nova, a merger. Whatever draws the sky into a texture (the lens round a black hole)
+   * draws it again every frame while this is true, and only now and then otherwise.
+   */
+  readonly busy: boolean;
 }
 
 interface Placed {
@@ -169,6 +180,8 @@ export function createSky(textures: { star: Texture; glow: Texture; ring: Textur
   const placed = new Map<number, Placed>();
   /** Where the background's faint stars are, in the turning frame: a nova is one of them. */
   let faint: Array<{ x: number; y: number }> = [];
+  /** Whether the last frame changed more than the turn. */
+  let busy = false;
 
   /**
    * How far out your stars may sit: the whole of the turning disc, as the background does.
@@ -460,6 +473,10 @@ export function createSky(textures: { star: Texture; glow: Texture; ring: Textur
       view.alpha = 1 - Math.max(0, Math.min(1, dim));
     },
 
+    setMine(level: number): void {
+      mine.alpha = Math.max(0, Math.min(1, level));
+    },
+
     nova(seed: number, onSeen: () => void): boolean {
       if (nova) return false;
       let state = seed >>> 0 || 1;
@@ -512,6 +529,8 @@ export function createSky(textures: { star: Texture; glow: Texture; ring: Textur
 
     frame(dt: number, reducedMotion: boolean, wallDt = dt): void {
       view.rotation = reducedMotion ? 0 : ((Date.now() / 1000) % TURN_SECONDS) / TURN_SECONDS * Math.PI * 2;
+      // A nova or a merger that ends this frame still changed it.
+      const lit = nova !== null || merger !== null;
 
       // A star that has arrived without a welcome fades in; one still held stays dark.
       let changed = false;
@@ -612,6 +631,12 @@ export function createSky(textures: { star: Texture; glow: Texture; ring: Textur
         }
         if (t >= MERGER_END) endMerger();
       }
+
+      busy = changed || lit;
+    },
+
+    get busy(): boolean {
+      return busy;
     },
   };
 }

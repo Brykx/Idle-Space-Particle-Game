@@ -98,6 +98,8 @@ tools/        headless pacing and career simulation; the body gallery
 - [Implementation plan](docs/implementation-plan.md) — module layout, phases, testing, risks
 - [The system view](docs/system-view.md) — stepping back from a star to see its planets
   (built), and visiting the systems in your sky (still to come)
+- [The black hole](docs/black-hole.md) — made from a neutron star in your sky and never let
+  go: its own ladder in real suns, the lens, its galaxy, and the far future of your sky
 - [Technology evaluation](docs/tech-evaluation.md) — the simulation/economy split, and the
   stack that follows from it
 

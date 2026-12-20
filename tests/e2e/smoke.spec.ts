@@ -958,6 +958,163 @@ test.describe('its planets', () => {
   });
 });
 
+test.describe('the black hole', () => {
+  const HERON = {
+    id: 1,
+    name: 'Heron',
+    stage: 'blueGiant',
+    orders: 20,
+    completed: true,
+    stardust: 300,
+    seconds: 9000,
+    releasedAt: Date.UTC(2026, 10, 2),
+    cloud: 'Heron Reach',
+    hue: 220,
+    trait: 'quiet',
+    x: 0.4,
+    y: 0.3,
+  };
+  /** A neutron star fed by its companion to just past the limit, waiting to be let fall. */
+  const AT_LIMIT = { kind: 'companion', name: "Heron's companion", from: 1.4, fed: 1800, length: 10_800, startedAt: 0, star: 1 };
+  const HOLE = { suns: 4, bornAt: Date.UTC(2026, 10, 3), star: 1, mergers: 0, fed: 10_800, feedings: 1 };
+
+  test('is offered from a neutron star in your sky, and fed', async ({ page }) => {
+    await seedSave(page, { version: 6, mass: '0', totalMassEver: '0', cloud: null, sky: [HERON] });
+    await page.goto('/');
+    await expect(page.locator('.next')).toContainText("feed Heron's neutron star");
+    await page.getByTestId('caption-choose').click();
+    await expect(page.getByTestId('feeding-offer')).toHaveCount(1);
+    await page.getByTestId('feeding-offer').click();
+    await expect(page.locator('.stage-name')).toHaveText('Neutron Star');
+    await expect(page.locator('.mass')).toContainText('suns');
+    await expect(page.getByTestId('feeding-now')).toContainText("Heron's neutron star");
+  });
+
+  test('waits at the limit, falls when asked, and stays', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    await seedSave(page, { version: 6, mass: '0', totalMassEver: '0', cloud: null, sky: [HERON], feeding: AT_LIMIT });
+    await page.goto('/');
+    await expect(page.locator('.next')).toHaveText('At the limit. Let it fall when you like.');
+    await page.getByTestId('caption-fall').click();
+    await page.getByTestId('arm-fall').click();
+    await page.getByTestId('let-it-fall').click();
+    await expect(page.locator('main.app')).toHaveAttribute('data-moment', 'collapse');
+    // Seventeen seconds of it, on a renderer that may draw a frame a second.
+    await expect(page.locator('.stage-name')).toHaveText('Black Hole', { timeout: 45_000 });
+    await expect(page.getByTestId('hole')).toContainText("Made from Heron's neutron star");
+
+    // A new page rather than a reload, which would run the seed's init script again.
+    const again = await page.context().newPage();
+    await again.goto('/');
+    await expect(again.locator('.stage-name')).toHaveText('Black Hole');
+    await again.close();
+    expect(errors, 'nothing thrown while it fell').toEqual([]);
+  });
+
+  test('with reduced motion, falls at once', async ({ page }) => {
+    await seedSave(page, {
+      version: 6,
+      mass: '0',
+      totalMassEver: '0',
+      cloud: null,
+      sky: [HERON],
+      feeding: AT_LIMIT,
+      settings: { reducedMotion: true },
+    });
+    await page.goto('/');
+    await page.getByTestId('caption-fall').click();
+    await page.getByTestId('arm-fall').click();
+    await page.getByTestId('let-it-fall').click();
+    await expect(page.locator('.stage-name')).toHaveText('Black Hole', { timeout: 5000 });
+  });
+
+  test('between stars, is fed what you choose, and can be let rest', async ({ page }) => {
+    await seedSave(page, { version: 6, mass: '0', totalMassEver: '0', cloud: null, sky: [HERON], hole: HOLE });
+    await page.goto('/');
+    await expect(page.locator('.stage-name')).toHaveText('Black Hole');
+    await expect(page.locator('.next')).toContainText('Nothing is falling in');
+    await page.getByTestId('caption-choose').click();
+    await expect(page.getByTestId('feeding-offer')).toHaveCount(3);
+    await expect(page.getByTestId('offer').first()).toBeVisible();
+    await page.getByTestId('feeding-offer').first().click();
+    await expect(page.getByTestId('feeding-now')).toContainText('Your black hole');
+    await expect(page.locator('.next')).toContainText(/when it has all fallen in|Stellar/);
+    await page.getByTestId('arm-rest').click();
+    await page.getByTestId('rest').click();
+    await expect(page.getByTestId('feeding-offer')).toHaveCount(3);
+  });
+
+  test('takes in the neutron star of a supernova let go', async ({ page }) => {
+    await seedSave(page, {
+      version: 6,
+      mass: '3e30',
+      totalMassEver: '3e30',
+      rebasedStage: 14,
+      stageSeen: 14,
+      cloud: { seed: 9, name: 'Kestrel Reach', ceiling: 'blueGiant', pace: 1, trait: 'quiet', hue: 230 },
+      sky: [HERON],
+      hole: HOLE,
+    });
+    await page.goto('/');
+    await openSheet(page, 'Sky');
+    await page.getByTestId('arm-release').click();
+    await page.getByTestId('release').click();
+    await expect(page.locator('.whisper .title')).toHaveText('Fell into your black hole', { timeout: 20_000 });
+    await expect(page.getByTestId('hole')).toContainText('5.3 suns');
+  });
+
+  test('is seen as the heart of a galaxy from Supermassive, and not before', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    await seedSave(page, { version: 6, mass: '0', totalMassEver: '0', cloud: null, sky: [HERON], hole: HOLE });
+    await page.goto('/');
+    await expect(page.locator('.stage-name')).toHaveText('Black Hole');
+    await expect(page.getByTestId('galaxy-toggle')).toHaveCount(0);
+
+    const big = await page.context().newPage();
+    big.on('pageerror', (error) => errors.push(String(error)));
+    await seedSave(big, {
+      version: 6,
+      mass: '0',
+      totalMassEver: '0',
+      cloud: null,
+      sky: [HERON],
+      hole: { ...HOLE, suns: 4.3e6 },
+    });
+    await big.goto('/');
+    await expect(big.locator('.stage-name')).toHaveText('Supermassive Black Hole');
+    const toggle = big.getByTestId('galaxy-toggle');
+    await expect(toggle).toHaveText('Its galaxy');
+    await toggle.click();
+    await expect(big.locator('main.app')).toHaveAttribute('data-view', 'galaxy');
+    await expect(big.locator('.whisper .title')).toHaveText('Everything you made, seen from outside it');
+    await expect(toggle).toHaveText('Back to the hole');
+    await big.keyboard.press('Escape');
+    await expect(big.locator('main.app')).toHaveAttribute('data-view', 'field');
+    await big.close();
+    expect(errors, 'nothing thrown').toEqual([]);
+  });
+
+  test('lets time pass round it, and comes back to now', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    await seedSave(page, { version: 6, mass: '0', totalMassEver: '0', cloud: null, sky: [HERON], hole: HOLE });
+    await page.goto('/');
+    const toggle = page.getByTestId('future-toggle');
+    await expect(toggle).toHaveText('Let time pass');
+    await toggle.click();
+    await expect(page.locator('main.app')).toHaveAttribute('data-view', 'future');
+    await expect(toggle).toHaveText('Back to now');
+    // Its first line, as time begins to run fast close to the edge.
+    await expect(page.locator('.whisper .title')).toHaveText('Time runs slow', { timeout: 20_000 });
+    await toggle.click();
+    await expect(page.locator('main.app')).toHaveAttribute('data-view', 'field');
+    await expect(toggle).toHaveText('Let time pass');
+    expect(errors, 'nothing thrown').toEqual([]);
+  });
+});
+
 test.describe('the interface recedes', () => {
   test('dims when you stop moving, and comes back when you move', async ({ page }) => {
     await page.goto('/');
@@ -1026,18 +1183,62 @@ test.describe('sound, if you want it', () => {
    * to render the drone, a note, a bell, and a moment's hush, chord and chime offline and look
    * at the samples: there should be sound, it should not clip, and none of it should be NaN —
    * which is what a bad parameter ramp produces, silently, in every browser.
+   *
+   * Then the neutron star and the hole, each scenario as the game would play it, measured in
+   * named stretches. `phone` is what a phone's small speaker could play of a stretch, which is
+   * where a sound under 100 Hz without its octave would go missing.
    */
   test('renders the drone and every sound a moment makes, audible, unclipped and finite', async ({ page }) => {
+    type Stretch = { peak: number; rms: number; phone: number };
+    type Sample = { peak: number; rms: number; nan: boolean; windows: Record<string, Stretch> };
     await page.goto('/?audiotest');
     await page.waitForFunction(() => '__renderAmbience' in window);
-    const result = await page.evaluate(async () => {
-      const render = (window as unknown as { __renderAmbience: (s: number) => Promise<{ peak: number; rms: number; nan: boolean }> }).__renderAmbience;
-      return render(6);
-    });
+    const render = (what: number | string) =>
+      page.evaluate((w) => (window as unknown as { __renderAmbience: (w: number | string) => Promise<Sample> }).__renderAmbience(w), what);
+    const result = await render(6);
     expect(result.nan).toBe(false);
     expect(result.peak).toBeGreaterThan(0.01);
     expect(result.peak).toBeLessThan(0.99);
     expect(result.rms).toBeGreaterThan(0.002);
+
+    const sounds: Record<string, Sample> = {};
+    for (const name of ['holeAtRest', 'holeFed', 'heartbeat', 'collapse', 'ring', 'chirp', 'farFuture', 'bflatMoments']) {
+      const sample = await render(name);
+      expect(sample.nan, `${name}: finite`).toBe(false);
+      expect(sample.peak, `${name}: heard`).toBeGreaterThan(0.01);
+      expect(sample.peak, `${name}: unclipped`).toBeLessThan(0.99);
+      sounds[name] = sample;
+    }
+    const at = (name: string, stretch: string): Stretch => {
+      const found = sounds[name]?.windows[stretch];
+      if (!found) throw new Error(`${name} has no stretch called ${stretch}`);
+      return found;
+    };
+
+    // The hole in B♭ is heard on a phone at rest, and more of it while it feeds: the breath.
+    expect(at('holeAtRest', 'settled').phone).toBeGreaterThan(0.004);
+    expect(at('holeFed', 'settled').phone).toBeGreaterThan(at('holeAtRest', 'settled').phone * 1.15);
+    // A neutron star's heartbeat stands out of its drone.
+    expect(at('heartbeat', 'beat').phone).toBeGreaterThan(at('heartbeat', 'between').phone * 1.2);
+    // The collapse: heard as it begins, nothing at all from 9 to 16 s into it, then the bell and
+    // the drone back in the new key.
+    expect(at('collapse', 'before').rms).toBeGreaterThan(0.002);
+    expect(at('collapse', 'dark').rms).toBeLessThan(1e-4);
+    expect(at('collapse', 'bell').phone).toBeGreaterThan(0.004);
+    expect(at('collapse', 'back').rms).toBeGreaterThan(0.002);
+    // Falling at once, with no dark: the bell over the drone.
+    expect(at('ring', 'bell').phone).toBeGreaterThan(at('ring', 'before').phone);
+    // The chirp rises out of the hole's drone.
+    expect(at('chirp', 'rising').phone).toBeGreaterThan(at('chirp', 'before').phone * 1.4);
+    // The far future: the sky's chord, its last red dwarf, the hole's last light and the chord
+    // after it, the sky returning, and now.
+    for (const stretch of ['chord', 'lastStar', 'evaporation', 'lastLight', 'return', 'now']) {
+      expect(at('farFuture', stretch).phone, stretch).toBeGreaterThan(0.001);
+    }
+    // And every old sound that follows the root still sounds in B♭.
+    for (const stretch of ['bell', 'chord', 'chime', 'toll', 'glint']) {
+      expect(at('bflatMoments', stretch).phone, stretch).toBeGreaterThan(0.003);
+    }
   });
 });
 
