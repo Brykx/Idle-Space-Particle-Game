@@ -1455,14 +1455,14 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     if (!lensOn) return;
 
     // Anything about the sky or the cloud that changed by more than a shade: a dim, the cloud
-    // thinning, the view stepping back.
+    // thinning, the view stepping back. The cloud's size counts only while there is a cloud to see.
     const skyAlpha = sky.view.alpha;
     const cloudAlpha = nebula.alpha;
-    const size = nebula.scale.x;
+    const size = cloudAlpha > 0.002 ? nebula.scale.x : drawnBackdrop.size;
     const changed =
       Math.abs(skyAlpha - drawnBackdrop.sky) > 0.002 ||
       Math.abs(cloudAlpha - drawnBackdrop.cloud) > 0.002 ||
-      Math.abs(size - drawnBackdrop.size) > Math.abs(size) * 0.002;
+      Math.abs(size - drawnBackdrop.size) > Math.abs(size) * 0.01;
     if (changed) {
       drawnBackdrop.sky = skyAlpha;
       drawnBackdrop.cloud = cloudAlpha;
