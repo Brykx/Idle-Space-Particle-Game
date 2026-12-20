@@ -1063,6 +1063,56 @@ test.describe('the black hole', () => {
     await expect(page.locator('.whisper .title')).toHaveText('Fell into your black hole', { timeout: 20_000 });
     await expect(page.getByTestId('hole')).toContainText('5.3 suns');
   });
+
+  test('is seen as the heart of a galaxy from Supermassive, and not before', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    await seedSave(page, { version: 6, mass: '0', totalMassEver: '0', cloud: null, sky: [HERON], hole: HOLE });
+    await page.goto('/');
+    await expect(page.locator('.stage-name')).toHaveText('Black Hole');
+    await expect(page.getByTestId('galaxy-toggle')).toHaveCount(0);
+
+    const big = await page.context().newPage();
+    big.on('pageerror', (error) => errors.push(String(error)));
+    await seedSave(big, {
+      version: 6,
+      mass: '0',
+      totalMassEver: '0',
+      cloud: null,
+      sky: [HERON],
+      hole: { ...HOLE, suns: 4.3e6 },
+    });
+    await big.goto('/');
+    await expect(big.locator('.stage-name')).toHaveText('Supermassive Black Hole');
+    const toggle = big.getByTestId('galaxy-toggle');
+    await expect(toggle).toHaveText('Its galaxy');
+    await toggle.click();
+    await expect(big.locator('main.app')).toHaveAttribute('data-view', 'galaxy');
+    await expect(big.locator('.whisper .title')).toHaveText('Everything you made, seen from outside it');
+    await expect(toggle).toHaveText('Back to the hole');
+    await big.keyboard.press('Escape');
+    await expect(big.locator('main.app')).toHaveAttribute('data-view', 'field');
+    await big.close();
+    expect(errors, 'nothing thrown').toEqual([]);
+  });
+
+  test('lets time pass round it, and comes back to now', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    await seedSave(page, { version: 6, mass: '0', totalMassEver: '0', cloud: null, sky: [HERON], hole: HOLE });
+    await page.goto('/');
+    const toggle = page.getByTestId('future-toggle');
+    await expect(toggle).toHaveText('Let time pass');
+    await toggle.click();
+    await expect(page.locator('main.app')).toHaveAttribute('data-view', 'future');
+    await expect(toggle).toHaveText('Back to now');
+    // Its first line, as time begins to run fast close to the edge.
+    await expect(page.locator('.whisper .title')).toHaveText('Time runs slow', { timeout: 20_000 });
+    await toggle.click();
+    await expect(page.locator('main.app')).toHaveAttribute('data-view', 'field');
+    await expect(toggle).toHaveText('Let time pass');
+    expect(errors, 'nothing thrown').toEqual([]);
+  });
 });
 
 test.describe('the interface recedes', () => {
