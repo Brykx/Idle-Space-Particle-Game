@@ -399,6 +399,9 @@ together. It is recorded now so the first half is built without closing the door
 mostly means keeping what is already true: ladders as data, the renderer behind an interface,
 and an economy with no DOM in it.
 
+The black hole has shipped, and life now has its own design note, `life.md`: in this
+universe, after the hole's ladder, instead of after a Bounce.
+
 ## Testing strategy
 
 The economy is pure, so it gets real tests rather than token ones:

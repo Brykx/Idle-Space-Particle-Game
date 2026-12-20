@@ -311,5 +311,5 @@ collapse, `galaxy.html?stars=40`, and `future.html?stars=20`.
 **Not built**, and where it might go: the disc's orbiting hotspots, infall stretched by the
 tides, the outward ring as the neutron star goes out, and an O star let go that goes out instead
 of exploding. And the Bounce: the second half, in which, after a few universes, one has the
-physics for life, and the game follows life outward instead of matter inward. It waits for its
-own design note.
+physics for life, and the game follows life outward instead of matter inward. Its design note
+is `life.md`, which puts life in this universe instead, after the hole.

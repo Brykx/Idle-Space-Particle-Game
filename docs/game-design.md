@@ -513,6 +513,9 @@ chain once made the game seventy times faster.
 *Vision, not a plan. Nothing below should start before Phase 5 ships and people have actually
 played the first half.*
 
+> Life now has its own design note, [`life.md`](life.md). It keeps the outward ladder, but
+> puts it in this universe, after the hole, instead of after a Bounce.
+
 ### Why the game needs a third act at all
 
 Acts I to V are one verb: **accretion**. You pull things in, and the reward for pulling well

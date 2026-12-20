@@ -100,6 +100,8 @@ tools/        headless pacing and career simulation; the body gallery
   (built), and visiting the systems in your sky (still to come)
 - [The black hole](docs/black-hole.md) — made from a neutron star in your sky and never let
   go: its own ladder in real suns, the lens, its galaxy, and the far future of your sky
+- [Life](docs/life.md) — what comes after the hole: a world made from what your stars made,
+  life on it, and life reaching every star you made (designed, not yet built)
 - [Technology evaluation](docs/tech-evaluation.md) — the simulation/economy split, and the
   stack that follows from it
 
