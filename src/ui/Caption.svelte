@@ -15,7 +15,7 @@
   The margin is one caption, the way a picture on a wall has one: what it is, how much of it,
   and roughly what comes next. Everything else is in the sheet, which you summon.
 -->
-<section class="caption" data-testid="caption">
+<section class="caption" class:watching={view.futureOpen} data-testid="caption">
   <button class="what" onclick={() => onopen()} title="Open the sheet">
     <span class="stage-name">{view.subject === 'none' ? 'Between stars' : view.stageName}</span>
     {#if view.subject !== 'none'}
@@ -48,6 +48,31 @@
           onclick={() => game.chooseFork(fork.id, option.id)}>{option.label}</button
         >
       {/each}
+    </p>
+  {/if}
+
+  <!-- From Supermassive, the band across your sky turns out to be a galaxy, with the hole at its heart. -->
+  {#if view.galaxyAvailable}
+    <p class="fork galaxy">
+      <button
+        class="fork-option"
+        data-testid="galaxy-toggle"
+        aria-pressed={view.galaxyOpen}
+        onclick={() => game.toggleGalaxy()}>{view.galaxyOpen ? 'Back to the hole' : 'Its galaxy'}</button
+      >
+    </p>
+  {/if}
+
+  <!-- Round the hole, the far future of your sky: two and a half minutes, left whenever you like. -->
+  {#if view.futureAvailable}
+    <p class="fork future">
+      <button
+        class="fork-option"
+        data-testid="future-toggle"
+        aria-pressed={view.futureOpen}
+        onclick={() => (view.futureOpen ? game.backToNow() : game.letTimePass())}
+        >{view.futureOpen ? 'Back to now' : 'Let time pass'}</button
+      >
     </p>
   {/if}
 
@@ -94,6 +119,15 @@
 
   .caption > * {
     pointer-events: auto;
+  }
+
+  /* While the far future runs, the caption steps back with the present; its way back stays. */
+  .caption.watching .what,
+  .caption.watching .hairline,
+  .caption.watching .next,
+  .caption.watching .pill {
+    opacity: 0.25;
+    transition: opacity 2.4s ease;
   }
 
   .what {

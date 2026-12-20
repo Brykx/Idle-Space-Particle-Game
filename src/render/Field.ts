@@ -26,6 +26,10 @@ import {
 } from './nebula';
 import { FULL_LENS, Moment, QUIET, signatureFor, WEAK_LENS, type MomentKind } from './moment';
 import { createLens } from './lens';
+import { createFutureView, type FutureViewStar } from './futureView';
+import { createGalaxyView, skyAlphaAt, stepGalaxyLevel, type GalaxyStar } from './galaxyView';
+import type { GalaxyShape } from '../sim/galaxy';
+import { holeAt, skyDimAt, type FutureShow } from '../sim/future';
 import { DISC_EDGE } from './shading';
 import { createSystem } from './orbits';
 import { cameraAt } from './camera';
@@ -144,6 +148,20 @@ export interface FieldHandle {
   setSystem(open: boolean, planets: Planet[]): void;
   /** Whether this device draws the system view at all: it needs the shader bodies. */
   readonly hasSystem: boolean;
+  /**
+   * The far future of your sky, to be watched round the hole, or null to come back to now.
+   * `stars` are your stars in the order of the sky the show was made from.
+   */
+  setFuture(show: FutureShow | null, stars: FutureViewStar[]): void;
+  /** How far into the show it is, in seconds: the game keeps its clock. */
+  futureAt(t: number): void;
+  /**
+   * Step back past the sky to see it as a galaxy round the hole, or come back in. Your stars are
+   * placed by `galaxyOf`, with their names and colours.
+   */
+  setGalaxy(open: boolean, stars: GalaxyStar[], shape?: GalaxyShape): void;
+  /** Whether this device draws the galaxy at all: it needs the shader bodies. */
+  readonly hasGalaxy: boolean;
   /**
    * Whether this device bends the sky round a black hole or a neutron star. It needs WebGL 2:
    * without it the sky is drawn straight, as it always was.
@@ -449,6 +467,8 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
 
   /** The system view's planets and their orbits: drawn by shader, so only where the bodies are. */
   const systemView = bodies ? createSystemView({ dot: glow }) : null;
+  /** The galaxy the sky turns out to be, round a supermassive hole: likewise only where the bodies are. */
+  const galaxyView = bodies ? createGalaxyView({ dot: glow }) : null;
 
   /** Comets, meteors and flares: behind the body or in front of it, as they are. */
   const sights = createSights(
@@ -461,11 +481,17 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
   if (system) app.stage.addChild(system.back);
   app.stage.addChild(sights.back);
   if (systemView) app.stage.addChild(systemView.back);
+  if (galaxyView) app.stage.addChild(galaxyView.back);
   app.stage.addChild(occluder);
   if (bodies) app.stage.addChild(bodies.view);
   if (system) app.stage.addChild(system.front);
   if (systemView) app.stage.addChild(systemView.front);
-  app.stage.addChild(sights.front, spark, flare, release.view, fieldFront, effects, sky.overlay);
+  if (galaxyView) app.stage.addChild(galaxyView.front);
+  // The far future goes over everything but the sky's own names: its veil covers the field
+  // and the hole in the dark, and lifts when the sky comes back.
+  const futureView = createFutureView({ dot: textures.particles.star, glow });
+  futureView.view.visible = false;
+  app.stage.addChild(sights.front, spark, flare, release.view, fieldFront, effects, futureView.view, sky.overlay);
   /** What fades away as the view steps back to the system: everything but the star and sky. */
   const fieldLayers = [field, fieldFront, effects, sights.back, sights.front, ...(system ? [system.back, system.front] : [])];
 
@@ -605,6 +631,10 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
   /** The field as the last frame left it, for a sight starting between frames. */
   let sightFrame: SightFrame | null = null;
 
+  /** The far future of your sky, while it is watched, and how far into it. */
+  let futureShow: FutureShow | null = null;
+  let futureT = 0;
+
   /** Whether the view has stepped back to the system, and how far it has got: 0 in the field. */
   let systemOpen = false;
   let systemLevel = 0;
@@ -613,6 +643,12 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
   let planetsKey = '';
   /** The star's radius out in the system view, which a tap has to land near to come back. */
   let systemStarRadius = 12;
+  /** Whether the view has stepped back past the sky to its galaxy, and how far: 0 in the field. */
+  let galaxyOpen = false;
+  let galaxyLevel = 0;
+  /** The galaxy's own clock, which its stars go round by. */
+  let galaxyTime = 0;
+  let galaxyKey = '';
 
   /** The promotion happening now, if one is. */
   let moment: Moment | null = null;
@@ -885,8 +921,17 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     presence += ((rates.present ? 1 : 0) - presence) * (1 - Math.exp(-0.8 * dt));
     sky.frame(dt, rates.reducedMotion, wallDt);
     nebulaLevel += (nebulaTarget * Math.sqrt(Math.max(0, rates.density)) - nebulaLevel) * (1 - Math.exp(-0.4 * dt));
-    nebula.alpha = nebulaLevel * (1 - m.dim) * (1 - 0.5 * systemLevel);
-    sky.setDim(m.dim);
+    // The far future, while it is watched: the sky beyond your stars dims away as it begins and
+    // comes back at its end, and the hole goes as its last light does.
+    const future = futureShow ? { dim: skyDimAt(futureShow, futureT), hole: holeAt(futureShow, futureT) } : null;
+    const futureDim = future?.dim ?? 0;
+    nebula.alpha = nebulaLevel * (1 - m.dim) * (1 - 0.5 * systemLevel) * (1 - futureDim);
+    sky.setDim(Math.max(m.dim, futureDim));
+    // Stepping back past the sky: its band opens out into the galaxy's disc, which takes its place.
+    galaxyLevel = galaxyView ? stepGalaxyLevel(galaxyLevel, galaxyOpen, wallDt, rates.reducedMotion) : 0;
+    if (!rates.reducedMotion) galaxyTime += wallDt;
+    const galaxyIn = galaxyLevel * galaxyLevel * (3 - 2 * galaxyLevel);
+    if (galaxyLevel > 0) sky.view.alpha *= skyAlphaAt(galaxyLevel, rates.reducedMotion);
 
     // A trail is motion, so reduced motion takes it to nothing — one factor, not a branch.
     const trail = rates.reducedMotion ? 0 : 1;
@@ -902,7 +947,13 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     // nine in ten of the things falling go round the way the disc turns. Nowhere else does any of
     // this apply, and everywhere else the field moves exactly as it always has.
     const atHole = shownBody === 'hole' && rates.body === 'hole';
-    const holePx = holeRadius(holeScale);
+    // Shrinking through its last chirp, and gone from the flash until the sky comes back. Never
+    // quite to nothing, so the lens always has a shadow to divide by.
+    // And stepping back to the galaxy, it draws in to the point at its heart.
+    const holePx =
+      holeRadius(holeScale) *
+      (future ? Math.max(0.001, future.hole.size) : 1) *
+      (1 - 0.92 * Math.min(1, galaxyLevel / 0.7));
     holeReach += ((atHole ? holePx * DISC_EDGE - reach : 0) - holeReach) * (1 - Math.exp(-1.5 * dt));
     if (!atHole && Math.abs(holeReach) < 0.01) holeReach = 0;
     geo.coreRadius = reach + holeReach;
@@ -1096,7 +1147,8 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     const coreScale = lerp((reach / 64) * (1 + breath), starInView / 120, pulled);
     // And the field fades into the disc it is, while the planets come in. Faded out, it is
     // not drawn at all: thousands of particles at no alpha still cost what they cost.
-    const inField = 1 - pulled;
+    // And while the far future is watched, what falls into the hole is not what is watched.
+    const inField = (1 - pulled) * (1 - futureDim) * (1 - galaxyIn);
     for (const layer of fieldLayers) {
       layer.alpha = inField;
       layer.visible = inField > 0.002;
@@ -1283,6 +1335,39 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       reducedMotion: rates.reducedMotion,
       starRadius: coreScale * 120,
     });
+
+    if (galaxyView) {
+      galaxyView.frame({
+        centreX: geo.centreX,
+        centreY: geo.centreY,
+        width: app.screen.width,
+        height: app.screen.height,
+        squash,
+        level: galaxyLevel,
+        time: galaxyTime,
+        dt: wallDt,
+        reducedMotion: rates.reducedMotion,
+        holeRadius: holePx,
+      });
+    }
+
+    if (futureShow) {
+      futureView.frame({
+        t: futureT,
+        centreX: geo.centreX,
+        centreY: geo.centreY,
+        width: app.screen.width,
+        height: app.screen.height,
+        holeRadius: holeRadius(holeScale),
+        reducedMotion: rates.reducedMotion,
+        // Turning on from where the sky is, so nothing jumps as it begins, and the stars come
+        // back exactly where the sky draws them as it ends.
+        skyAngle: rates.reducedMotion ? 0 : sky.view.rotation,
+        // Clear of the line at the top and the caption at the bottom.
+        clearTop: 120,
+        clearBottom: Math.min(220, app.screen.height * 0.3),
+      });
+    }
 
     sightFrame = {
       centreX: geo.centreX,
@@ -1523,6 +1608,30 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       return sights.start(kind, sightFrame, seed, seen);
     },
 
+    setGalaxy(open: boolean, stars: GalaxyStar[], shape?: GalaxyShape): void {
+      galaxyOpen = open && galaxyView !== null;
+      const key = stars.map((star) => `${star.id}:${star.r.toFixed(4)}:${star.theta.toFixed(4)}`).join('|');
+      if (galaxyView && key !== galaxyKey) {
+        galaxyKey = key;
+        galaxyView.setStars(stars, shape);
+      }
+    },
+
+    hasGalaxy: galaxyView !== null,
+
+    setFuture(show: FutureShow | null, stars: FutureViewStar[]): void {
+      futureShow = show;
+      futureT = 0;
+      if (show) futureView.setShow(show, stars);
+      futureView.view.visible = show !== null;
+      // The show draws your stars itself, where the sky has them; the sky's own wait under it.
+      sky.setMine(show ? 0 : 1);
+    },
+
+    futureAt(t: number): void {
+      futureT = Math.max(0, t);
+    },
+
     setSystem(open: boolean, planets: Planet[]): void {
       systemOpen = open && systemView !== null && planets.length > 0;
       // A star let go while the view is out has no planets any more, but the ones it had stay
@@ -1537,6 +1646,8 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
 
     destroy(): void {
       systemView?.destroy();
+      futureView.destroy();
+      galaxyView?.destroy();
       lens?.destroy();
       resizeObserver.disconnect();
       app.stage.off('pointertap', onTap);

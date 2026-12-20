@@ -78,6 +78,11 @@ export interface SkyLayer {
   /** 0..1, how far the whole sky is dimmed. First Light darkens it, briefly. */
   setDim(dim: number): void;
   /**
+   * 0..1, how much of your own stars shows. The far future draws them itself while it runs, in
+   * the same places, so the sky's own are hidden underneath it rather than shown twice.
+   */
+  setMine(level: number): void;
+  /**
    * A nova: one of the faint stars in the background flaring up for a while. False if one is
    * already showing. `onSeen` is called once, at its brightest.
    */
@@ -466,6 +471,10 @@ export function createSky(textures: { star: Texture; glow: Texture; ring: Textur
 
     setDim(dim: number): void {
       view.alpha = 1 - Math.max(0, Math.min(1, dim));
+    },
+
+    setMine(level: number): void {
+      mine.alpha = Math.max(0, Math.min(1, level));
     },
 
     nova(seed: number, onSeen: () => void): boolean {

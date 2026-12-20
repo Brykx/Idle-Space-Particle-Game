@@ -57,6 +57,8 @@
     if (event.key !== 'Escape') return;
     // Escape closes what is nearest: the sheet if it is open, then the system view.
     if (sheetOpen) sheetOpen = false;
+    else if (view.futureOpen) game.backToNow();
+    else if (view.galaxyOpen) game.toggleGalaxy();
     else if (view.systemOpen) game.toggleSystem();
   }
 
@@ -78,7 +80,7 @@
   class:still={view.reducedMotion}
   data-moment={view.moment}
   data-phase={view.momentPhase}
-  data-view={view.systemOpen ? 'system' : 'field'}
+  data-view={view.futureOpen ? 'future' : view.galaxyOpen ? 'galaxy' : view.systemOpen ? 'system' : 'field'}
   style="--accent: {view.accent}"
 >
   <!-- The field is the whole screen. It renders the numbers; it never produces them. Touching
