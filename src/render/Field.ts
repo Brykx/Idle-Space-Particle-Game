@@ -1167,9 +1167,10 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       // are always the same.
       const holeState: Partial<BodyState> = {
         radius: holePx,
-        // Nothing that falls into a hole lands, so nothing flashes on it either.
+        // Nothing that falls into a hole lands, so nothing flashes on it either. What would brighten
+        // another body brightens a hole's disc instead, smoothly: more falling in is more light.
         flash: 0,
-        level: discLevel,
+        level: Math.min(1, discLevel + sights.glow()),
         holeClass,
         sense: holeSense,
         squash,
