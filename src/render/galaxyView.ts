@@ -393,11 +393,23 @@ float noise(vec2 x) {
   return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
 }
 
+float sq(float x) {
+  return x * x;
+}
+
 void main() {
   vec2 q = (vUV * 2.0 - 1.0) * uExtent;
   // Back into the plane: the screen is the plane squashed.
   vec2 p = vec2(q.x, q.y / max(uSquash, 0.05));
   float r = length(p);
+
+  // The bulge: a flattened spheroid round the hole, its middle much the brightest.
+  float s = length(vec2(q.x, q.y / uBulge.y));
+  float bulge = 0.5 / (1.0 + sq(s / (uBulge.x * 0.35))) + 0.32 * exp(-s / (uBulge.x * 1.3));
+  // Past the disc's edge and clear of the bulge there is nothing to draw: on a phone this quad is
+  // most of the screen, so what it can skip it does.
+  if (r > 1.0 && bulge < 0.004) discard;
+
   float theta = atan(p.y, p.x);
   float arm = uPattern - log(max(r, 1e-3) / uShape.w) * uShape.z;
   float turns = (theta - arm) / PI;
@@ -410,25 +422,26 @@ void main() {
   float across = side * r / sqrt(1.0 + uShape.z * uShape.z);
 
   float inArms = smoothstep(uShape.w * 0.7, uShape.w * 1.5, r) * (1.0 - smoothstep(uWave.w * 0.85, uWave.w * 1.1, r));
-  float disc = exp(-r / uLevels.w) * (1.0 - smoothstep(0.85, 1.12, r));
+  float disc = exp(-r / uLevels.w) * (1.0 - smoothstep(0.8, 1.0, r));
   // The arms in light no star resolves: brightest just past the crest, where the young light is.
-  // Brighter in some stretches than others, as an arm is where its knots of young stars are.
-  float stretch = 0.45 + 1.1 * noise(vec2(log(max(r, 1e-3)) * 6.0 + floor(turns) * 7.3, uSeed * 0.37));
-  float crest = exp(-pow((across - 0.016) / 0.04, 2.0)) * inArms * stretch;
+  // Brighter in some stretches than others, as an arm is where its knots of young stars are; the
+  // noise that says which is only asked where there is an arm.
+  float crest = exp(-sq((across - 0.016) / 0.04)) * inArms;
+  if (crest > 0.004) crest *= 0.45 + 1.1 * noise(vec2(log(max(r, 1e-3)) * 6.0 + floor(turns) * 7.3, uSeed * 0.37));
   vec3 discColour = mix(vec3(1.0, 0.84, 0.64), vec3(0.7, 0.8, 1.0), min(1.0, crest) * 0.5);
   vec3 light = discColour * disc * (0.55 + 0.5 * crest) * uLevels.x * 0.75 / max(uSquash, 0.3);
 
   // Dust, along each arm's inner edge, where the gas meeting it is squeezed before it makes stars.
   // In clumps, which stay with the arm: the lane is part of the pattern.
   // Most of the dust is in the inner disc, where most of the gas is.
-  float lane = exp(-pow((across + 0.016) / 0.014, 2.0)) * inArms * (1.0 - 0.6 * smoothstep(0.5, 0.85, r));
-  vec2 n = vec2(log(max(r, 1e-3)) * 22.0 + floor(turns) * 3.1, across * 40.0 + uSeed);
-  float clumps = noise(n) * 0.6 + noise(n * 2.7 + 4.1) * 0.4;
-  float dust = lane * smoothstep(0.4, 0.8, clumps) * uLevels.z;
+  float lane = exp(-sq((across + 0.016) / 0.014)) * inArms * (1.0 - 0.6 * smoothstep(0.5, 0.85, r)) * uLevels.z;
+  float dust = 0.0;
+  if (lane > 0.004) {
+    vec2 n = vec2(log(max(r, 1e-3)) * 22.0 + floor(turns) * 3.1, across * 40.0 + uSeed);
+    float clumps = noise(n) * 0.6 + noise(n * 2.7 + 4.1) * 0.4;
+    dust = lane * smoothstep(0.4, 0.8, clumps);
+  }
 
-  // The bulge: a flattened spheroid round the hole, its middle much the brightest.
-  float s = length(vec2(q.x, q.y / uBulge.y));
-  float bulge = 0.5 / (1.0 + pow(s / (uBulge.x * 0.35), 2.0)) + 0.32 * exp(-s / (uBulge.x * 1.3));
   // Dust on the near side is in front of the bulge, and on the far side behind it.
   float near = smoothstep(-0.01, 0.03, p.y);
   vec3 bulgeColour = vec3(1.0, 0.8, 0.56);
@@ -785,8 +798,9 @@ export function createGalaxyView(textures: { dot: Texture }): GalaxyViewLayer {
       // The light and the dust: over the disc and no further.
       const lu = light.uniforms;
       const flat = Math.sqrt(camera.squash * camera.squash + shape.bulgeFlattening * shape.bulgeFlattening * (1 - camera.squash * camera.squash));
-      const extentX = 1.15;
-      const extentY = 1.15 * Math.max(camera.squash, flat * 0.4);
+      // To the disc's edge, where its light has gone; the bulge is well inside it.
+      const extentX = 1.02;
+      const extentY = 1.02 * Math.max(camera.squash, flat * 0.4);
       light.mesh.visible = glowLevel > 0.002;
       light.mesh.position.set(f.centreX, f.centreY);
       light.mesh.rotation = camera.angle;
