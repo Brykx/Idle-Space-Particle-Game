@@ -361,8 +361,9 @@ All of the above is built. Where the build differs from the plan, the build won:
 - **Constellations** — lines between your stars. Wants a sky with enough stars in it first.
 - **Second-tier upgrades.** Still designed, still unbuilt; they add to the exponent sum and
   the automation changes what a "new card" is for.
-- **The black hole.** Phase 6, unchanged. The remnants B and O stars leave are where it
-  will start.
+- ~~**The black hole.**~~ **Built**, from the remnants B and O stars leave, and without the
+  second prestige the plan once gave it: no Singularities, no reset, no multiplier. See
+  `black-hole.md`.
 
 ## 6. Measured
 

@@ -315,7 +315,7 @@ widen on the way up because the stars do.
 | Blue Giant (B) | 2e28 | — | Rigel |
 | Blue Supergiant (O) | 2e32, to 2e37 | — | Alnitak |
 | Neutron Star | — | what a supernova leaves | 1.4 solar masses |
-| Black Hole | — | still to come | beyond 2.3 solar masses |
+| Black Hole | — | made from a neutron star in your sky | beyond 2.3 solar masses |
 
 The first cloud is spent at 1:59 — the last half hour is the Sun easing to a finish as the
 field thins.
@@ -364,7 +364,12 @@ in [`zen-redesign.md`](zen-redesign.md); in short:
 Measured, for someone looking in four times a day: the first Sun on day one, a white star on
 day three, a blue supergiant on day fourteen, the tree complete just before it.
 
-### Act IV — Collapse (still to come)
+### Act IV — Collapse (built differently: see `black-hole.md`)
+
+*What follows is the plan as first written. The black hole that was built keeps the start of
+it — a neutron star from your sky, fed past the TOV limit — and none of the rest: no currency,
+no reset, no multiplier, nothing on a timer. It pays in sky instead.*
+
 The neutron stars your B and O stars leave are where this starts: accrete one past the TOV
 limit and it becomes a black hole. It would trade Stardust for **Singularities**, and unlock
 mechanics rather than numbers:

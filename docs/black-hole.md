@@ -1,8 +1,9 @@
 # The black hole, and what comes after it
 
-A design, decided and being built. It comes from five briefs written side by side — the
-economy, the look, the words and the sound, the physics, and the player's whole career — and
-where they disagreed this says which way it went and why. Section 13 is the build order.
+A design, decided and built. It comes from five briefs written side by side — the economy,
+the look, the words and the sound, the physics, and the player's whole career — and where they
+disagreed this says which way it went and why. Section 13 is the build order; section 16 is
+what was built, and where it differs.
 
 ## 1. What it is
 
@@ -262,3 +263,53 @@ times a day: First Dark within a day of the first B star; Supermassive between d
 hole-first; the limit between days 25 and 35; twice a day within the same factor of two the
 star career keeps. Every existing star measurement holds, and the end-of-everything blue
 supergiant still takes over four hours.
+
+## 16. As built
+
+All of sections 3 to 11, and the optional rare sights and jets. In code:
+
+- **The rules** are `sim/hole.ts`: the ladder in suns (with the hours of section 4 as built:
+  6, 12, 24, 60, 72, 96 and 60), growth as an exact function of time fed, First Dark held at the
+  limit until it is let fall (and able to wait through a star), three lengths of feeding named
+  by the hole's scale, letting it rest, and every later supernova's neutron star falling in for
+  1.3 suns. Save version 6. Star records keep their cloud's seed.
+- **The game** (`game.svelte.ts`) makes the middle of the screen a subject of its own between
+  stars: the caption weighs the neutron star or the hole in suns, the Sky sheet tells the hole's
+  story and offers the feedings beside the clouds, the Journal shows its ladder, and the away
+  dialog says what fell in. The collapse is a 17-second moment that only happens when asked.
+- **The look**: the hole as Luminet drew it (`shading.ts`, `HOLE` with its own premultiplied
+  main), the lens as a full-screen mesh over a mipmapped texture of the sky and the cloud, drawn
+  again about once a second at rest (`lens.ts`, `deflection.ts`); nothing lands (what falls in
+  is taken at the disc's outer edge and fades), nine in ten things fall one way round, the disc
+  cools as the hole climbs its ladder, and the neutron star's beams quicken as it is fed. The
+  collapse (`moment.ts`, `'collapse'`): it reddens and goes out, the dark, the sky back round a
+  black disc, the photon ring catching, the ringdown, the disc lighting from the inside out.
+- **The sound** (`ambience.ts`): B♭, the hole's bell on its quasinormal ratios, the breath while
+  it feeds, Hawking quanta colder as it grows, the neutron star's heartbeat, the collapse's glide
+  into true silence, the chirp, and the far future's chord, voices, last chirp and Return.
+- **Rare sights at the hole**: a star torn apart (from a heavy hole up to the Hills mass), and two
+  holes heard becoming one (rarest; only a ripple to see, and a sound under reduced motion).
+- **Jets** (`jets.ts`) from the Quasar class, brightest while fed: one jet, its knots racing out,
+  and the counter-jet only a hint.
+- **The galaxy** (`sim/galaxy.ts`, `galaxyView.ts`) from Supermassive: the sky's band opening into
+  the disc round the hole, your stars named on its arms, thousands more orbiting on the GPU.
+- **Let time pass** (`sim/future.ts`, `futureView.ts`): the far future of your own sky as a show
+  of about two and a half minutes, in the order physics gives, ending in the Return. Watching
+  it to the end earns As Promised.
+- **Five achievements**: Nothing Holds, Heavier Than Any Star, At the Centre, Nothing More Falls
+  In, As Promised.
+
+**Measured** (`npm run balance`, looking in four times a day): fed whenever it can be, First
+Dark on day 10.9, Supermassive on day 17.3, the end of the ladder on day 29.8; fed from the
+first blue supergiant, day 14.8, 20.5 and 33.3. Twice a day, the climb from First Dark to the end
+takes the same nineteen days.
+
+**Galleries**: `bodies.html?stage=blackHole` (with `&feed=`, `&class=`, `&lens=0`, `&k=`,
+`&sky=`, `&sight=torn` or `heard`), `bodies.html?stage=neutronStar&promote=blackHole` for the
+collapse, `galaxy.html?stars=40`, and `future.html?stars=20`.
+
+**Not built**, and where it might go: the disc's orbiting hotspots, infall stretched by the
+tides, the outward ring as the neutron star goes out, and an O star let go that goes out instead
+of exploding. And the Bounce: the second half, in which, after a few universes, one has the
+physics for life, and the game follows life outward instead of matter inward. It waits for its
+own design note.
