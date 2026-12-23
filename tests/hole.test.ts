@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { D } from '../src/sim/numbers';
-import { initialState, type GameState } from '../src/sim/state';
+import { SAVE_VERSION, initialState, type GameState } from '../src/sim/state';
 import { tick } from '../src/sim/economy';
 import { applyOffline } from '../src/sim/offline';
 import { chooseCloud, offersFor, release, type StarRecord } from '../src/sim/sky';
@@ -293,7 +293,7 @@ describe('saves', () => {
     delete old.hole;
     delete old.feeding;
     const loaded = deserialize(old, NOW);
-    expect(loaded.version).toBe(6);
+    expect(loaded.version).toBe(SAVE_VERSION);
     expect(loaded.hole).toBeNull();
     expect(loaded.feeding).toBeNull();
     expect(feedingOffers(loaded)).toHaveLength(1);

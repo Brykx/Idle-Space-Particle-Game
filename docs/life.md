@@ -1,10 +1,10 @@
 # Life: a design note
 
-A design, not yet built. It starts from one idea: after enough stars, a world you make turns
+A design, being built. It starts from one idea: after enough stars, a world you make turns
 out to be alive, and from then on the game follows life instead of mass — DNA, cells, plants,
 insects and every other kind of thing, spreading across its world, then its system, then every
 star you made. Section 2 says where this differs from the idea as first discussed, and why;
-section 16 is what is still open.
+section 16 records how its open questions were settled.
 
 ## 1. What it is
 
@@ -335,13 +335,13 @@ Targets:
   since life is not fed: Minds about day 45, and every star you made about day 52.
 - **Every existing measurement holds.** Star runs and the hole are untouched.
 
-## 16. Open
+## 16. Decided
 
-1. **This universe, or a Bounce.** Life in this universe, from the stars you made, is the
-   recommendation (section 2). The alternative keeps the old plan: a new universe and a new
-   sky beside the old one, constants to set, and life after a few universes.
-2. **When.** After the hole's ladder, about day 30, is the recommendation. The alternative is
-   at Supermassive, about day 17, alongside the hole's last classes; the cost is two ladders at
-   once and a shared middle of the screen.
-3. **Red dwarf worlds.** In, with the Journal's caveat, is the recommendation. The alternative
-   is only orange and yellow dwarfs, which is the safer science.
+The three questions this note left open were settled before building began, each the way it
+recommended:
+
+1. **This universe, not a Bounce.** Life comes from the stars you made, in the sky you made
+   them in (section 2).
+2. **After the hole's ladder.** Rich clouds are offered once the hole has reached its limit,
+   about day 30 (section 3).
+3. **Red dwarf worlds are in**, with the Journal's caveat (section 4).

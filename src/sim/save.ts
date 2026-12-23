@@ -5,7 +5,8 @@ import { STARDUST_IDS, type StarRecord } from './sky';
 import { stageIndexFor } from './stages';
 import { ACHIEVEMENTS } from './achievements';
 import { TRAITS, capOf, firstCloud, isCloud, type Cloud, type Trait } from './clouds';
-import type { Forks } from './system';
+import type { Forks, WorldFork } from './system';
+import { LIGHTS, leavesOf, originOf, type Life } from './life';
 import { asSightLog } from './sights';
 import {
   HOLE_LIMIT,
@@ -176,6 +177,12 @@ const MIGRATIONS: Record<number, (raw: SaveBlob) => SaveBlob> = {
    * time they choose what comes next, rather than handed a hole they never made.
    */
   5: (raw) => ({ ...raw, version: 6, hole: null, feeding: null }),
+
+  /**
+   * 6 -> 7: life. A save from before it has none. A player whose hole is already at its limit is
+   * offered rich clouds the next time they choose what comes next.
+   */
+  6: (raw) => ({ ...raw, version: 7, life: null }),
 };
 
 export function serialize(s: GameState): SaveBlob {
@@ -205,6 +212,7 @@ export function serialize(s: GameState): SaveBlob {
     sights: { ...s.sights },
     hole: s.hole ? { ...s.hole } : null,
     feeding: s.feeding ? { ...s.feeding } : null,
+    life: s.life ? { ...s.life } : null,
   };
 }
 
@@ -282,6 +290,32 @@ function asFeeding(v: unknown, hole: Hole | null): Feeding | null {
   };
 }
 
+/**
+ * Life from a save, or null. It lives by a star in your sky, so a life whose star is not there
+ * is dropped rather than guessed at; anything else missing is worked out the way it first was.
+ */
+function asLife(v: unknown, sky: readonly StarRecord[], playTime: number): Life | null {
+  if (typeof v !== 'object' || v === null) return null;
+  const l = v as Record<string, unknown>;
+  const id = Math.floor(asFiniteNumber(l.star, NaN));
+  const star = sky.find((record) => record.id === id);
+  if (!star) return null;
+  const world: WorldFork = l.world === 'ocean' || l.world === 'desert' ? l.world : (star.world ?? 'ocean');
+  const seed = asFiniteNumber(l.seed, star.seed ?? id) >>> 0;
+  const fromStage = LIGHTS.indexOf(star.stage as (typeof LIGHTS)[number]);
+  const light = Math.floor(asFiniteNumber(l.light, fromStage < 0 ? 2 : fromStage));
+  return {
+    star: id,
+    world,
+    light: Math.max(0, Math.min(LIGHTS.length - 1, light)),
+    seed,
+    origin: l.origin === 'vents' || l.origin === 'pools' ? l.origin : originOf(world),
+    leaves: l.leaves === 'green' || l.leaves === 'purple' ? l.leaves : leavesOf(seed),
+    beganAt: Math.min(playTime, Math.max(0, asFiniteNumber(l.beganAt, playTime))),
+    bornAt: asFiniteNumber(l.bornAt, 0),
+  };
+}
+
 /** The forks a run has answered, keeping only answers this build has. */
 function asForks(v: unknown): Forks | undefined {
   if (typeof v !== 'object' || v === null) return undefined;
@@ -304,6 +338,8 @@ function asCloud(v: unknown): Cloud | null {
     trait: v.trait,
     hue: v.hue,
     ...(forks ? { forks } : {}),
+    ...(v.rich === true ? { rich: true as const } : {}),
+    ...(typeof v.star === 'string' ? { star: v.star } : {}),
   };
 }
 
@@ -424,6 +460,7 @@ export function deserialize(raw: unknown, now = Date.now()): GameState {
     sights: asSightLog(blob.sights),
     hole,
     feeding,
+    life: asLife(blob.life, sky, playTime),
   };
 
   // Only one of a star and a feeding is ever under way, except a neutron star waiting at the

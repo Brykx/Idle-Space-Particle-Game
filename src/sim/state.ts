@@ -4,8 +4,9 @@ import { STARDUST_IDS, type StardustId, type StarRecord } from './sky';
 import { firstCloud, mix, type Cloud } from './clouds';
 import type { SightLog } from './sights';
 import type { Feeding, Hole } from './hole';
+import type { Life } from './life';
 
-export const SAVE_VERSION = 6;
+export const SAVE_VERSION = 7;
 
 export interface Settings {
   notation: Notation;
@@ -113,6 +114,13 @@ export interface GameState {
    * can wait through a star for you to let it fall.
    */
   feeding: Feeding | null;
+
+  // --- life -------------------------------------------------------------------------------
+  /**
+   * Null until First Life, on the world a rich cloud made; then for good. Where it is on its
+   * ladder is a function of the time since it began, so nothing else about it is stored.
+   */
+  life: Life | null;
 }
 
 export function initialState(now = Date.now()): GameState {
@@ -169,6 +177,7 @@ export function initialState(now = Date.now()): GameState {
     sights: {},
     hole: null,
     feeding: null,
+    life: null,
   };
 }
 
@@ -192,5 +201,6 @@ export function cloneState(s: GameState): GameState {
     sights: { ...s.sights },
     hole: s.hole ? { ...s.hole } : null,
     feeding: s.feeding ? { ...s.feeding } : null,
+    life: s.life ? { ...s.life } : null,
   };
 }

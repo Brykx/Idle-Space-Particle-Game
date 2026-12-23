@@ -3,6 +3,7 @@ import {
   ACCRETION_STAGES,
   IGNITION_STAGE,
   SPECTRAL_CLASSES,
+  ceilingMass,
   classIndexOf,
   stageAt,
   stageIndexFor,
@@ -222,6 +223,51 @@ export function release(s: GameState, now: number): Release | null {
   s.cloud = null;
 
   return { star, stardust, discovery, fate: def.fate ?? 'nebula', fell };
+}
+
+/**
+ * A rich cloud's run is over: its world is finished, and the rest of the cloud has made the star
+ * beside it. That star joins your sky as a star you made, in its class colour, and the world
+ * stays with it. There is nothing to let go, so nothing is paid: what it gives is the life on
+ * it (`life.ts`). The run's state goes, as it does when a star is let go.
+ *
+ * Returns the star's record, or null when there is no finished world to end.
+ */
+export function endWorldRun(s: GameState, now: number, starStage: number): StarRecord | null {
+  const cloud = s.cloud;
+  if (!cloud || cloud.rich !== true || !isSpent(cloud, s.totalMassEver)) return null;
+  const def = stageAt(starStage);
+  // Weighed in the middle of its class, which is where the far future reads its lifetime from.
+  const low = def.threshold ?? ignitionMass();
+  const mid = low.mul(ceilingMass(starStage)).sqrt();
+
+  const star: StarRecord = {
+    id: s.sky.length + 1,
+    name: uniqueName(s.sky, cloud.name.split(' ')[0] || cloud.name),
+    stage: def.id,
+    orders: Math.round(ordersAsStar(mid) * 100) / 100,
+    completed: true,
+    stardust: 0,
+    seconds: Math.max(0, s.playTime - s.runStartedAt),
+    releasedAt: now,
+    cloud: cloud.name,
+    hue: cloud.hue,
+    trait: cloud.trait,
+    ...placeInSky(s),
+    world: worldOf(cloud),
+    seed: cloud.seed,
+  };
+  s.sky.push(star);
+
+  s.mass = D(0);
+  s.totalMassEver = D(0);
+  s.energy = D(0);
+  s.totalEnergyEver = D(0);
+  for (const id of UPGRADE_IDS) s.levels[id] = 0;
+  s.rebasedStage = 0;
+  s.stageSeen = 0;
+  s.cloud = null;
+  return star;
 }
 
 /** Clouds are named after things; the star takes the first word. A second Heron is Heron II. */

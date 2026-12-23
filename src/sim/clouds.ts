@@ -1,6 +1,9 @@
 import type { Num } from './numbers';
 import type { Forks } from './system';
-import { IGNITION_STAGE, SUMMIT_STAGE, ceilingMass, classIndexOf, stageAt, stageOfClass } from './stages';
+import { IGNITION_STAGE, SUMMIT_STAGE, ceilingMass, classIndexOf, stageAt, stageIndexById, stageOfClass } from './stages';
+
+/** Where a rich cloud's run stops: this time the body you grow is the world. */
+const PLANET_STAGE = stageIndexById('planet');
 
 /**
  * Clouds: what a run is made from.
@@ -101,6 +104,13 @@ export interface Cloud {
   hue: number;
   /** What you said at the forks along the way, where you said anything. See `system.ts`. */
   forks?: Forks;
+  /**
+   * Rich in what your stars made: a cloud that makes a world instead of becoming a star. Its
+   * ceiling is the Planet, and the rest of it makes the star beside it. See `life.ts`.
+   */
+  rich?: true;
+  /** A rich cloud's star: the stage id of the red, orange or yellow dwarf it makes beside its world. */
+  star?: string;
 }
 
 /**
@@ -251,6 +261,8 @@ export function drawOffers(seed: number, drawn: number, count: number, maxClass:
 
 /** Ladder index of the largest class a cloud can make. */
 export function ceilingStageOf(cloud: Cloud): number {
+  // A rich cloud stops at the Planet; every other ceiling is a class of star.
+  if (cloud.rich === true) return PLANET_STAGE;
   for (let stage = IGNITION_STAGE; stage <= SUMMIT_STAGE; stage++) {
     if (stageAt(stage).id === cloud.ceiling) return stage;
   }
@@ -274,6 +286,8 @@ export function isCloud(value: unknown): value is Cloud {
   if (typeof value !== 'object' || value === null) return false;
   const c = value as Record<string, unknown>;
   return (
+    (c.rich === undefined || c.rich === true) &&
+    (c.star === undefined || typeof c.star === 'string') &&
     typeof c.name === 'string' &&
     typeof c.ceiling === 'string' &&
     typeof c.seed === 'number' &&
