@@ -1115,6 +1115,167 @@ test.describe('the black hole', () => {
   });
 });
 
+test.describe('life', () => {
+  const star = (id: number, name: string, stage: string) => ({
+    id,
+    name,
+    stage,
+    orders: 3,
+    completed: true,
+    stardust: 30,
+    seconds: 3600,
+    releasedAt: Date.UTC(2026, 10, id),
+    cloud: `${name} Reach`,
+    hue: 214,
+    trait: 'quiet',
+    x: 0.2 + id * 0.1,
+    y: 0.3,
+  });
+  const SKY = [star(1, 'Heron', 'blueGiant'), star(2, 'Morning', 'yellowDwarf'), star(3, 'Ember', 'redDwarf')];
+  /** The hole at the end of its ladder: nothing more falls in. */
+  const FINISHED_HOLE = { suns: 5e10, bornAt: Date.UTC(2026, 10, 3), star: 1, mergers: 30, fed: 0, feedings: 60 };
+  /** A rich cloud's world, its rain of rock all but over. */
+  const RICH = {
+    seed: 77,
+    name: 'Tern Drift',
+    ceiling: 'planet',
+    pace: 0.05,
+    trait: 'quiet',
+    hue: 200,
+    rich: true,
+    star: 'orangeDwarf',
+    forks: { world: 'ocean' },
+  };
+  const LIVING = (hoursAgo: number) => ({
+    star: 4,
+    world: 'ocean',
+    light: 1,
+    seed: 77,
+    origin: 'vents',
+    leaves: 'green',
+    beganAt: 1_000_000 - hoursAgo * 3600,
+    bornAt: Date.UTC(2026, 11, 1),
+  });
+  const WORLD_STAR = { ...star(4, 'Tern', 'orangeDwarf'), stardust: 0, world: 'ocean', seed: 77 };
+
+  test('is offered as a rich cloud once the hole has reached its limit, and makes a world', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    await seedSave(page, { version: 7, mass: '0', totalMassEver: '0', cloud: null, sky: SKY, hole: FINISHED_HOLE });
+    await page.goto('/');
+    await expect(page.locator('.next')).toHaveText('Nothing more falls in. Choose what comes next when you like.');
+    await page.getByTestId('caption-choose').click();
+    await expect(page.getByTestId('rich-offer')).toHaveCount(3);
+    await expect(page.getByTestId('rich-offer').first()).toContainText('by a red dwarf');
+    await expect(page.getByTestId('feeding-offer')).toHaveCount(0);
+    await page.getByTestId('rich-offer').nth(1).click();
+    await expect(page.getByTestId('current')).toContainText('rich in what your stars made');
+    await expect(page.getByTestId('current')).toContainText('an orange dwarf beside it');
+    expect(errors, 'nothing thrown').toEqual([]);
+  });
+
+  test('begins on a finished world once someone is watching, and stays', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    await seedSave(page, {
+      version: 7,
+      mass: '3e9',
+      totalMassEver: '3.9985e10',
+      rebasedStage: 6,
+      stageSeen: 6,
+      playTime: 1_000_000,
+      runStartedAt: 998_000,
+      cloud: RICH,
+      sky: SKY,
+      hole: FINISHED_HOLE,
+    });
+    await page.goto('/');
+    await expect(page.locator('main.app')).toHaveAttribute('data-moment', 'firstLife', { timeout: 10_000 });
+    // Twenty-four seconds of it, on a renderer that may draw a frame a second.
+    await expect(page.locator('.stage-name')).toHaveText('First Life', { timeout: 45_000 });
+    await expect(page.locator('.mass')).toHaveText('one kind of life');
+    await expect(page.locator('.whisper .title')).toHaveText('Something in the water is copying itself.');
+    await openSheet(page, 'Sky');
+    await expect(page.getByTestId('world')).toContainText('An ocean world by Tern, an orange dwarf');
+    await expect(page.getByTestId('catalogue')).toContainText('Its world is alive.');
+    await expect(page.getByTestId('rich-offer')).toHaveCount(0);
+
+    const again = await page.context().newPage();
+    await again.goto('/');
+    await expect(again.locator('.stage-name')).toHaveText('First Life');
+    await again.close();
+    expect(errors, 'nothing thrown while it began').toEqual([]);
+  });
+
+  test('with reduced motion, begins at once', async ({ page }) => {
+    await seedSave(page, {
+      version: 7,
+      mass: '3e9',
+      totalMassEver: '3.9985e10',
+      rebasedStage: 6,
+      stageSeen: 6,
+      playTime: 1_000_000,
+      runStartedAt: 998_000,
+      cloud: RICH,
+      sky: SKY,
+      hole: FINISHED_HOLE,
+      settings: { reducedMotion: true },
+    });
+    await page.goto('/');
+    await expect(page.locator('.stage-name')).toHaveText('First Life', { timeout: 5000 });
+  });
+
+  test('between stars, is the world in the middle, climbing its own ladder', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    await seedSave(page, {
+      version: 7,
+      mass: '0',
+      totalMassEver: '0',
+      playTime: 1_000_000,
+      cloud: null,
+      sky: [...SKY, WORLD_STAR],
+      hole: FINISHED_HOLE,
+      life: LIVING(230),
+    });
+    await page.goto('/');
+    // Two hundred and thirty hours in: Land.
+    await expect(page.locator('.stage-name')).toHaveText('Land');
+    await expect(page.locator('.mass')).toContainText('kinds of life');
+    await expect(page.locator('.next')).toContainText('Flowers');
+    // The hole is at the heart of its galaxy, still there to step back to.
+    const toggle = page.getByTestId('galaxy-toggle');
+    await expect(toggle).toHaveText('Its galaxy');
+    await toggle.click();
+    await expect(page.locator('main.app')).toHaveAttribute('data-view', 'galaxy');
+    await expect(toggle).toHaveText('Back to the world');
+    await toggle.click();
+    await openSheet(page, 'Journal');
+    await expect(page.getByTestId('life-ladder').locator('li')).toHaveCount(13);
+    await expect(page.getByTestId('life-ladder').locator('li.current')).toContainText('Land');
+    expect(errors, 'nothing thrown').toEqual([]);
+  });
+
+  test('offers where it began while it is beginning, already answered', async ({ page }) => {
+    await seedSave(page, {
+      version: 7,
+      mass: '0',
+      totalMassEver: '0',
+      playTime: 1_000_000,
+      cloud: null,
+      sky: [...SKY, WORLD_STAR],
+      hole: FINISHED_HOLE,
+      life: LIVING(1),
+    });
+    await page.goto('/');
+    const fork = page.getByTestId('fork');
+    await expect(fork).toHaveAttribute('data-fork', 'origin');
+    await expect(fork.locator('[data-option="vents"]')).toHaveAttribute('aria-pressed', 'true');
+    await fork.locator('[data-option="pools"]').click();
+    await expect(fork.locator('[data-option="pools"]')).toHaveAttribute('aria-pressed', 'true');
+  });
+});
+
 test.describe('the interface recedes', () => {
   test('dims when you stop moving, and comes back when you move', async ({ page }) => {
     await page.goto('/');

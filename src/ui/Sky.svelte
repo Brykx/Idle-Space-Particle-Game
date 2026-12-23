@@ -77,6 +77,31 @@
         {/each}
       </ul>
 
+      {#if view.richOffers.length > 0}
+        <!-- After the hole's ladder: what your stars made is in the clouds now, and one of them
+             can make a world. Offered until one is taken; only one world is ever made this way. -->
+        <h2>Or one rich in what your stars made</h2>
+        <p class="hint">
+          This time the run stops at the Planet, and the rest of the cloud makes the star beside it.
+          Only these last long enough for life to get anywhere.
+        </p>
+        <ul class="offers rich">
+          {#each view.richOffers as offer (offer.index)}
+            <li>
+              <button class="offer rich-offer" data-testid="rich-offer" style="--hue: {offer.hue}" onclick={() => game.chooseRich(offer.index)}>
+                <span class="cloud-name">{offer.name}</span>
+                <span class="ceiling">
+                  <span class="dot" style="background: {offer.colour}" aria-hidden="true"></span>
+                  a world, by {lower(offer.light)}
+                </span>
+                <span class="trait">{offer.line}</span>
+                <span class="facts"><span>a world {offer.eta}</span></span>
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+
       {#if view.feedingOffers.length > 0}
         {@const firstOffer = view.feedingOffers[0]}
         <h2>{firstOffer?.first ? `Or feed ${firstOffer.star}'s neutron star` : 'Or feed the black hole'}</h2>
@@ -129,10 +154,24 @@
     <div class="current" class:ready={view.canRelease} data-testid="current">
       <p class="cloud">
         {view.cloudName}
-        <span class="dim">· {view.cloudTrait}, can make up to {a(view.cloudCeiling)}</span>
+        {#if view.richRun}
+          <span class="dim">· {view.cloudTrait}, rich in what your stars made</span>
+        {:else}
+          <span class="dim">· {view.cloudTrait}, can make up to {a(view.cloudCeiling)}</span>
+        {/if}
       </p>
 
-      {#if view.canRelease}
+      {#if view.richRun}
+        {#if view.complete}
+          <p class="state">Nothing more is falling on it. The world is finished.</p>
+        {:else}
+          <p class="state">
+            In every run so far, the body you grew became the star. This time you are the world: the
+            rest of the cloud is making {view.richStar} beside it, out of view, and the light on the rocks
+            is its light.
+          </p>
+        {/if}
+      {:else if view.canRelease}
         {#if view.complete}
           <p class="state">Its cloud is spent. The star is finished.</p>
         {:else}
@@ -183,6 +222,44 @@
         <p class="value num">{view.skyBonus}</p>
       </div>
     </div>
+
+    {#if view.life}
+      {@const life = view.life}
+      <div class="world" data-testid="world">
+        <h2>Your world</h2>
+        <p class="hole-name">{life.rung} <span class="num">· {life.kinds}</span></p>
+        <p class="blurb">{life.line}</p>
+        <p class="detail">{life.blurb}</p>
+        <p class="detail">
+          {life.world} by {life.star}, {life.light}. Life began on it on {life.began}, {life.origin}.{#if life.leaves}
+            What eats light is {life.leaves}.{/if}
+        </p>
+        {#if life.earth}
+          <p class="detail">On Earth: {life.earth}.</p>
+        {/if}
+        {#if life.fork}
+          {@const fork = life.fork}
+          <p class="fork-line" data-testid="life-fork" data-fork={fork.id}>
+            <span class="ask">{fork.ask}</span>
+            {#each fork.options as option (option.id)}
+              <button
+                class="fork-option"
+                class:chosen={option.chosen}
+                aria-pressed={option.chosen}
+                data-option={option.id}
+                onclick={() => game.chooseFork(fork.id, option.id)}>{option.label}</button
+              >
+            {/each}
+          </p>
+        {/if}
+        {#if life.next}
+          <div class="hairline" aria-hidden="true">
+            <div class="drawn" style="width: {(life.fraction * 100).toFixed(2)}%"></div>
+          </div>
+          <p class="detail">Towards {life.next}, {life.nextIn}. It goes on by itself, there or away.</p>
+        {/if}
+      </div>
+    {/if}
 
     {#if view.hole}
       <div class="hole" data-testid="hole">
@@ -250,6 +327,9 @@
               {#if star.fell}
                 <span class="detail system">Its neutron star fell into your black hole.</span>
               {/if}
+              {#if star.alive}
+                <span class="detail system alive">Its world is alive.</span>
+              {/if}
             </div>
           </li>
         {/each}
@@ -309,6 +389,70 @@
 
   .feedings .offer {
     border-style: dashed;
+  }
+
+  /* A cloud that makes a world: lit warmly from one side, as the world will be. */
+  .rich-offer {
+    background: radial-gradient(circle at 92% 50%, rgba(255, 214, 150, 0.12), transparent 50%),
+      linear-gradient(120deg, hsl(var(--hue) 45% 30% / 0.28), rgba(9, 13, 26, 0.5) 70%);
+  }
+
+  .world {
+    display: grid;
+    gap: 0.25rem;
+    border: 1px solid rgba(150, 220, 180, 0.28);
+    border-radius: 10px;
+    padding: 0.6rem 0.7rem;
+    background: radial-gradient(circle at 12% 30%, rgba(140, 220, 170, 0.08), transparent 55%), rgba(4, 8, 10, 0.7);
+  }
+
+  .world h2 {
+    margin: 0;
+  }
+
+  .world .blurb,
+  .world .detail {
+    margin: 0;
+  }
+
+  .world .hairline {
+    margin: 0.3rem 0 0.1rem;
+    height: 1px;
+    background: rgba(200, 235, 215, 0.14);
+  }
+
+  .world .drawn {
+    height: 100%;
+    background: rgba(170, 235, 190, 0.8);
+  }
+
+  .fork-line {
+    margin: 0.2rem 0 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.74rem;
+  }
+
+  .fork-line .ask {
+    opacity: 0.65;
+  }
+
+  .fork-option {
+    padding: 0.15rem 0.55rem;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    opacity: 0.7;
+  }
+
+  .fork-option.chosen {
+    opacity: 1;
+    border-color: rgba(170, 235, 190, 0.6);
+  }
+
+  .alive {
+    color: rgba(170, 235, 190, 0.9);
   }
 
   .hole {

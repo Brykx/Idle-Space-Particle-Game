@@ -58,7 +58,8 @@
         class="fork-option"
         data-testid="galaxy-toggle"
         aria-pressed={view.galaxyOpen}
-        onclick={() => game.toggleGalaxy()}>{view.galaxyOpen ? 'Back to the hole' : 'Its galaxy'}</button
+        onclick={() => game.toggleGalaxy()}
+        >{view.galaxyOpen ? (view.subject === 'world' ? 'Back to the world' : 'Back to the hole') : 'Its galaxy'}</button
       >
     </p>
   {/if}
@@ -94,9 +95,9 @@
     <button class="pill" data-testid="caption-fall" onclick={() => onopen('sky')}>Let it fall…</button>
   {:else if view.choosing}
     <button class="pill" data-testid="caption-choose" onclick={() => onopen('sky')}
-      >{view.feedingOffers.length > 0 ? 'Choose what comes next' : 'Choose a cloud'}</button
+      >{view.feedingOffers.length > 0 || view.richOffers.length > 0 ? 'Choose what comes next' : 'Choose a cloud'}</button
     >
-  {:else if view.complete}
+  {:else if view.complete && !view.richRun}
     <button class="pill" data-testid="caption-release" onclick={() => onopen('sky')}>Let it go…</button>
   {:else if view.beginnable}
     {@const current = view.beginnable}

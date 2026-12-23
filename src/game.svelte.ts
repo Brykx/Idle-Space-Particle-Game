@@ -68,6 +68,29 @@ import {
   type Hole,
 } from './sim/hole';
 import { COMPLETE_AT } from './sim/clouds';
+import {
+  LAST_RUNG,
+  LIFE_FORK_OPTIONS,
+  LIFE_FORK_WORDS,
+  LIFE_RUNGS,
+  LIGHT_WORDS,
+  beginLife,
+  chooseLifeFork,
+  chooseRich,
+  formatKinds,
+  lifeAt,
+  lifeCanBegin,
+  lifeProgress,
+  lifeSeconds,
+  lightOf,
+  lightStage,
+  openLifeFork,
+  originOf,
+  richOffers,
+  worldReady,
+  type LifeForkId,
+  type LightId,
+} from './sim/life';
 
 /** Blend two packed RGB colours. */
 function mixRgb(a: number, b: number, t: number): number {
@@ -75,6 +98,9 @@ function mixRgb(a: number, b: number, t: number): number {
   const m = (s: number) => Math.round(ch(a, s) + (ch(b, s) - ch(a, s)) * t);
   return (m(16) << 16) | (m(8) << 8) | m(0);
 }
+
+/** "At the vents in the deep" -> "at the vents in the deep", for the middle of a sentence. */
+const lowerFirst = (text: string): string => text.charAt(0).toLowerCase() + text.slice(1);
 
 /** Stardust is a counting number, so it is shown as one. */
 function formatStardust(value: number): string {
@@ -182,6 +208,19 @@ const HOLE_SPAWN = 70;
 /** And into a neutron star being fed by its companion: a thinner stream. */
 const NEUTRON_SPAWN = 40;
 
+/** Where a world's run stops, and where the camera stands for the world between stars. */
+const PLANET_STAGE = stageIndexById('planet');
+/** What a rich cloud's rocks are: dark with carbon, glinting with ice. */
+const CARBON = 0x35302c;
+/** First Life's glint, the colour of the first light anything alive ever gave back. */
+const FIRST_GLINT = 0xbfeee0;
+/** The interface's colour once something on the world eats light: its own colour. */
+const LEAF_ACCENT = { green: 0x86d39a, purple: 0xc49ae6 } as const;
+/** From this rung on, something on the world eats light. */
+const LIGHT_RUNG = LIFE_RUNGS.findIndex((rung) => rung.id === 'light');
+/** The forks' answers, short enough for the caption. */
+const LIFE_FORK_LABELS: Record<string, string> = { vents: 'Vents', pools: 'Pools', green: 'Green', purple: 'Purple' };
+
 /** "second", "third", … for the line a sight you have seen before gets. */
 function ordinal(n: number): string {
   const words = ['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'eleventh', 'twelfth'];
@@ -259,7 +298,7 @@ export interface CloudView {
 
 /** A fork on offer in the caption: already answered, and yours to change while it is open. */
 export interface ForkView {
-  id: ForkId;
+  id: ForkId | LifeForkId;
   /** What it is about, in a word or two. */
   ask: string;
   options: Array<{ id: string; label: string; chosen: boolean }>;
@@ -316,6 +355,62 @@ export interface HoleView {
   atLimit: boolean;
 }
 
+/** A rich cloud on offer, once the hole has reached its limit: a world, and the star it lives by. */
+export interface RichOfferView {
+  index: number;
+  name: string;
+  /** "A red dwarf". */
+  light: string;
+  /** What that star is like for life, in a line. */
+  line: string;
+  /** Packed RGB of that star, as CSS. */
+  colour: string;
+  /** Roughly how long the world takes to finish, in words. */
+  eta: string;
+  hue: number;
+}
+
+/** The living world, as the Sky sheet tells it. */
+export interface LifeView {
+  /** The rung it is on, e.g. "Land". */
+  rung: string;
+  /** "410,000 kinds of life". */
+  kinds: string;
+  /** The rung's line, and what the Journal says about it. */
+  line: string;
+  blurb: string;
+  /** When it happened on Earth, or empty where it has not. */
+  earth: string;
+  /** The star it lives by, by name, and what kind of star that is: "a red dwarf". */
+  star: string;
+  light: string;
+  /** "An ocean world" or "A desert world". */
+  world: string;
+  /** The day it began. */
+  began: string;
+  /** 0..1 across the rung; the rung after it, and roughly when. Empty at the edge. */
+  fraction: number;
+  next: string;
+  nextIn: string;
+  /** A fork open on this rung, already answered. */
+  fork: ForkView | null;
+  /** Where it began and what eats light, in words, once each is settled or offered. */
+  origin: string;
+  leaves: string;
+}
+
+/** A rung on life's ladder, for the Journal. One not yet reached keeps its words to itself. */
+export interface LifeRungView {
+  id: string;
+  name: string;
+  earth: string;
+  /** Kinds of life at its start, or empty where the ladder counts places instead. */
+  kinds: string;
+  blurb: string;
+  reached: boolean;
+  current: boolean;
+}
+
 export interface StarView {
   id: number;
   name: string;
@@ -334,6 +429,8 @@ export interface StarView {
   y: number;
   /** Its neutron star fell into your black hole. */
   fell: boolean;
+  /** Its world is alive: the star life began by. */
+  alive: boolean;
 }
 
 export interface ElementRowView {
@@ -478,7 +575,7 @@ export interface View {
    * What is in the middle of the screen: a star being made, a neutron star or a hole being fed
    * (or a hole at rest between stars), or nothing at all.
    */
-  subject: 'star' | 'neutron' | 'hole' | 'none';
+  subject: 'star' | 'neutron' | 'hole' | 'world' | 'none';
   /** A neutron star at the limit, held up by its spin, waiting for you to let it fall. */
   held: boolean;
   /** The feeding under way, if there is one. */
@@ -496,6 +593,18 @@ export interface View {
   futureAvailable: boolean;
   /** Whether it is being watched. */
   futureOpen: boolean;
+
+  // --- life ------------------------------------------------------------------------------
+  /** The living world, once life has begun on it. */
+  life: LifeView | null;
+  /** Rich clouds on offer between stars, from the hole's limit until one is taken. */
+  richOffers: RichOfferView[];
+  /** The run is a rich cloud's: it makes a world, not a star. */
+  richRun: boolean;
+  /** Its star, in words: "a red dwarf". */
+  richStar: string;
+  /** Life's ladder, from First Life to the edge. Empty until there is life. */
+  lifeLadder: LifeRungView[];
 
   /** Whether the star's planets can be visited: from First Light, while there is a star. */
   systemAvailable: boolean;
@@ -544,6 +653,13 @@ export interface View {
   awayStage: string;
   /** What fell into the hole while you were away, as "4.1 suns to 9.8 suns". Empty if nothing. */
   awayHole: string;
+  /** The rungs life climbed while you were away, from and to. Empty if it did not. */
+  awayLifeFrom: string;
+  awayLifeTo: string;
+  /** Kinds of life on the world now, said in place of mass when there was no run. */
+  awayKinds: string;
+  /** A world was finished while you were away, and life is waiting to begin on it. */
+  awayWorld: boolean;
 
   message: string;
   saved: boolean;
@@ -605,6 +721,11 @@ function emptyView(): View {
     galaxyOpen: false,
     futureAvailable: false,
     futureOpen: false,
+    life: null,
+    richOffers: [],
+    richRun: false,
+    richStar: '',
+    lifeLadder: [],
     systemAvailable: false,
     systemOpen: false,
     autoBuyReserve: 0,
@@ -638,6 +759,10 @@ function emptyView(): View {
     awayDuration: '',
     awayStage: '',
     awayHole: '',
+    awayLifeFrom: '',
+    awayLifeTo: '',
+    awayKinds: '',
+    awayWorld: false,
     message: '',
     saved: false,
   };
@@ -690,6 +815,15 @@ function createGame() {
   let systemOpen = false;
   /** A neutron star let fall, until the collapse turns and it is a hole. */
   let collapsing: { turnIn: number } | null = null;
+  /** First Life being watched, until its turn. */
+  let firstLifeing: { turnIn: number } | null = null;
+  /**
+   * The rung life was on when it was last said. A UI acknowledgement, so not saved: on a load it
+   * starts where life is, and the away dialog says what changed while nobody was here.
+   */
+  let lifeRungSeen = -1;
+  /** The rich clouds on offer, kept until something they are worked out from changes. */
+  let richCache: { key: string; views: RichOfferView[] } = { key: '', views: [] };
   /** Whether the view has stepped back past the sky to its galaxy. A visit, not a place: not saved. */
   let galaxyOpen = false;
   /** Your stars placed in the galaxy, kept until the sky changes. */
@@ -737,6 +871,12 @@ function createGame() {
       report.holeBefore !== null && report.holeAfter !== null && report.holeAfter > report.holeBefore * 1.0001
         ? `${formatSuns(report.holeBefore)} to ${formatSuns(report.holeAfter)}`
         : '';
+    const climbed = report.lifeBefore !== null && report.lifeAfter !== null && report.lifeAfter > report.lifeBefore;
+    view.awayLifeFrom = climbed ? (LIFE_RUNGS[report.lifeBefore ?? 0]?.name ?? '') : '';
+    view.awayLifeTo = climbed ? (LIFE_RUNGS[report.lifeAfter ?? 0]?.name ?? '') : '';
+    const progress = lifeProgress(state);
+    view.awayKinds = progress && state.cloud === null ? formatKinds(progress.kinds) : '';
+    view.awayWorld = report.world;
     // The dialog says it, so the banner does not need to as well.
     state.stageSeen = Math.max(state.stageSeen, stageAfter);
   }
@@ -851,8 +991,174 @@ function createGame() {
   function holeInMiddle(): 'neutron' | 'hole' | null {
     // A star just let go has the field to itself until its light has risen.
     if (state.cloud !== null || state.playTime < releasingUntil) return null;
+    // Once there is life, the middle is the world's: the hole keeps its place at the heart of
+    // its galaxy, where the galaxy view still finds it.
+    if (state.life) return null;
     if (state.hole) return 'hole';
     return state.feeding ? 'neutron' : null;
+  }
+
+  /** The living world, between stars, once life has begun on it. */
+  function worldInMiddle(): boolean {
+    return state.life !== null && state.cloud === null && state.playTime >= releasingUntil;
+  }
+
+  /** The rich clouds on offer, each with its star's words. Computed once per choice, not per frame. */
+  function richOfferViews(): RichOfferView[] {
+    const key = `${state.skySeed}|${state.sky.length}|${lifeCanBegin(state)}|${state.cloud === null}|${Object.values(state.stardustLevels).join(',')}`;
+    if (key === richCache.key) return richCache.views;
+    const views = richOffers(state).map((cloud, index) => {
+      const words = LIGHT_WORDS[(cloud.star ?? 'yellowDwarf') as LightId] ?? LIGHT_WORDS.yellowDwarf;
+      return {
+        index,
+        name: cloud.name,
+        light: words.name,
+        line: words.line,
+        colour: css(stageAt(lightStage(lightOf(cloud))).look.core),
+        eta: roughly(forecastCloud(state, cloud)),
+        hue: cloud.hue,
+      };
+    });
+    richCache = { key, views };
+    return views;
+  }
+
+  /** The fork open on life's rung, as the caption and the Sky sheet offer it. */
+  function lifeForkView(): ForkView | null {
+    const id = openLifeFork(state);
+    if (!id || !state.life) return null;
+    const chosen = id === 'origin' ? state.life.origin : state.life.leaves;
+    return {
+      id,
+      ask: LIFE_FORK_WORDS[id].question,
+      options: LIFE_FORK_OPTIONS[id].map((option) => ({
+        id: option,
+        label: LIFE_FORK_LABELS[option] ?? option,
+        chosen: option === chosen,
+      })),
+    };
+  }
+
+  function lifeView(): LifeView | null {
+    const life = state.life;
+    if (!life) return null;
+    const progress = lifeAt(lifeSeconds(state));
+    const rung = LIFE_RUNGS[progress.index];
+    const next = LIFE_RUNGS[progress.index + 1];
+    const star = state.sky.find((record) => record.id === life.star);
+    const light = LIGHT_WORDS[(star?.stage ?? 'yellowDwarf') as LightId] ?? LIGHT_WORDS.yellowDwarf;
+    const leavesFrom = LIFE_RUNGS.findIndex((r) => r.id === 'light');
+    return {
+      rung: rung?.name ?? '',
+      kinds: formatKinds(progress.kinds),
+      line: rung?.line ?? '',
+      blurb: rung?.blurb ?? '',
+      earth: lowerFirst(rung?.earth ?? ''),
+      star: star?.name ?? '',
+      light: lowerFirst(light.name),
+      world: life.world === 'ocean' ? 'An ocean world' : 'A desert world',
+      began: new Date(life.bornAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }),
+      fraction: progress.index < LAST_RUNG ? progress.fraction : 1,
+      next: next?.name ?? '',
+      nextIn: next ? roughly(progress.toNext) : '',
+      fork: lifeForkView(),
+      origin: lowerFirst(LIFE_FORK_WORDS.origin.options[life.origin] ?? ''),
+      leaves: progress.index >= leavesFrom ? lowerFirst(LIFE_FORK_WORDS.leaves.options[life.leaves] ?? '') : '',
+    };
+  }
+
+  /** Life's ladder for the Journal: every rung named, and the words of those already reached. */
+  function lifeLadderViews(): LifeRungView[] {
+    const at = lifeProgress(state)?.index ?? -1;
+    if (at < 0) return [];
+    return LIFE_RUNGS.map((rung, index) => ({
+      id: rung.id,
+      name: rung.name,
+      earth: index <= at ? rung.earth : '',
+      kinds: rung.kinds !== null ? formatKinds(rung.kinds) : '',
+      blurb: index <= at ? rung.blurb : '',
+      reached: index <= at,
+      current: index === at,
+    }));
+  }
+
+  /**
+   * A finished world waits for someone to watch life begin on it. Once someone is, First Life:
+   * a moment, or at once with reduced motion or without a field to show it in. Never while
+   * another moment has the screen, or while the away dialog is still being read.
+   */
+  function watchForFirstLife(): void {
+    if (!worldReady(state) || firstLifeing || pending || collapsing || future || view.moment !== '' || view.away) return;
+    if (document.visibilityState !== 'visible') return;
+    const cloud = state.cloud;
+    if (!cloud) return;
+    if (!field || state.settings.reducedMotion) {
+      firstLifeTurn();
+      return;
+    }
+    systemOpen = false;
+    galaxyOpen = false;
+    firstLifeing = { turnIn: turnDelay('firstLife') };
+    field.promote({ kind: 'firstLife', colour: FIRST_GLINT, to: 'world', origin: originOf(worldOf(cloud)) });
+    ambience?.firstLife();
+    view.moment = 'firstLife';
+    view.momentPhase = 'gather';
+    momentTimer = 0;
+  }
+
+  /** First Life's turn: the world's star joins your sky, and life's clock starts. */
+  function firstLifeTurn(): void {
+    firstLifeing = null;
+    if (!beginLife(state, Date.now())) {
+      // Nothing waits on a finished world any more: the moment ends without life, and quietly.
+      view.moment = '';
+      view.momentPhase = '';
+      ambience?.cancelFirstLife();
+      return;
+    }
+    lifeRungSeen = 0;
+    refreshScene();
+    refreshField();
+    ambience?.alive();
+    const first = LIFE_RUNGS[0];
+    announcements.unshift({
+      eyebrow: first?.name ?? 'First Life',
+      title: first?.line ?? '',
+      body: 'Nobody knows how this happens. It only had to happen once.',
+    });
+    showNextAnnouncement();
+    askToKeep();
+    save();
+    refreshView();
+    view.moment = 'firstLife';
+    view.momentPhase = 'after';
+    momentTimer = MOMENT_AFTER_TURN;
+  }
+
+  /** Life has climbed a rung while the page was open: say so, with the rung's line. */
+  function noticeLifeRung(): void {
+    const progress = lifeProgress(state);
+    if (!progress) {
+      lifeRungSeen = -1;
+      return;
+    }
+    if (lifeRungSeen < 0 || progress.index < lifeRungSeen) {
+      lifeRungSeen = progress.index;
+      return;
+    }
+    if (progress.index === lifeRungSeen) return;
+    lifeRungSeen = progress.index;
+    const rung = LIFE_RUNGS[progress.index];
+    if (!rung) return;
+    announcements.push({
+      eyebrow: rung.name,
+      title: rung.line,
+      body: '',
+      // A bell only where the world is the one being watched; in a run, the line alone.
+      sound: () => {
+        if (worldInMiddle()) ambience?.bell();
+      },
+    });
   }
 
   function feedingView(feeding: Feeding, suns: number): FeedingView {
@@ -958,7 +1264,7 @@ function createGame() {
     return (
       field?.hasGalaxy === true &&
       state.hole !== null &&
-      holeInMiddle() === 'hole' &&
+      (holeInMiddle() === 'hole' || worldInMiddle()) &&
       (holeSuns(state) ?? 0) >= GALAXY_FROM &&
       !future &&
       !collapsing &&
@@ -1167,6 +1473,11 @@ function createGame() {
       collapsing = null;
       ambience?.cancelCollapse();
     }
+    if (firstLifeing) {
+      firstLifeing = null;
+      ambience?.cancelFirstLife();
+    }
+    lifeRungSeen = -1;
     endFuture(true);
     galaxyOpen = false;
   }
@@ -1210,6 +1521,7 @@ function createGame() {
 
     // First, so that everything below already knows whether a moment is holding the old stage.
     noticePromotion();
+    noticeLifeRung();
     const progress = stageProgress(state.totalMassEver);
 
     view.stageName = progress.stage.name;
@@ -1246,7 +1558,8 @@ function createGame() {
       view.captionNext = 'Choose the next cloud when you like.';
       view.hairline = 0;
     } else if (rates.complete) {
-      view.captionNext = 'Its cloud is spent. Let it go when you like.';
+      // A world has nothing to let go: it is finished when nothing more falls on it.
+      view.captionNext = cloud.rich ? 'Nothing more is falling on it.' : 'Its cloud is spent. Let it go when you like.';
       view.hairline = 1;
     } else if (next) {
       view.captionNext = eta.nextStage ? `${next.name} ${eta.nextStage}` : next.name;
@@ -1267,12 +1580,13 @@ function createGame() {
     const held = isHeld(state);
     const feeding = isFeeding(state);
     view.held = held;
-    view.subject = cloud ? 'star' : (middle ?? 'none');
+    view.subject = cloud ? 'star' : worldInMiddle() ? 'world' : (middle ?? 'none');
     // Between stars is wherever a star can be chosen: with nothing under way, or with a neutron
     // star waiting at the limit, which can wait through one.
     view.choosing = cloud === null && (!feeding || held);
     view.feeding = !cloud && feeding && state.feeding && suns !== null ? feedingView(state.feeding, suns) : null;
     view.feedingOffers = view.choosing ? feedingOfferViews() : [];
+    view.richOffers = view.choosing ? richOfferViews() : [];
     view.hole = state.hole ? holeView(state.hole, suns ?? state.hole.suns) : null;
 
     if (middle && suns !== null) {
@@ -1298,6 +1612,10 @@ function createGame() {
             next && toNext <= f.length - f.fed
               ? `${next.name} ${roughly(toNext)}`
               : `${formatSuns(grow(f.from, f.length, false).suns)} when it has all fallen in`;
+        } else if (suns >= HOLE_LIMIT * (1 - 1e-9)) {
+          view.captionNext = lifeCanBegin(state)
+            ? 'Nothing more falls in. Choose what comes next when you like.'
+            : 'Nothing more falls in.';
         } else if (f && feedingDone(state)) {
           view.captionNext = 'It has eaten everything it was given. Feed it again when you like.';
         } else {
@@ -1309,12 +1627,29 @@ function createGame() {
       if (neutron) view.captionNext = `Choose the next cloud, or feed ${neutron.name}'s neutron star, when you like.`;
     }
 
+    // --- the living world ------------------------------------------------------------------
+    // Between stars, the caption speaks of life: its rung, and how many kinds of it there are.
+    if (worldInMiddle() && state.life) {
+      const progress = lifeAt(lifeSeconds(state));
+      const rung = LIFE_RUNGS[progress.index];
+      const next = LIFE_RUNGS[progress.index + 1];
+      view.stageName = rung?.name ?? 'First Life';
+      view.mass = formatKinds(progress.kinds);
+      view.accent = accentOf(progress.index >= LIGHT_RUNG ? LEAF_ACCENT[state.life.leaves] : stageAt(PLANET_STAGE).look.core);
+      view.hairline = next ? progress.fraction : 1;
+      view.captionNext = next ? `${next.name} ${roughly(progress.toNext)}` : (rung?.line ?? '');
+    }
+
     // Through a moment's gather the caption holds the stage being left, its line drawn full
     // and nothing said after it: the name changes at the turn, with the body.
     if (pending) {
       const leaving = stageAt(pending.from);
       view.stageName = leaving.name;
       view.accent = accentOf(leaving.look.core);
+      view.hairline = 1;
+      view.captionNext = '';
+    }
+    if (firstLifeing) {
       view.hairline = 1;
       view.captionNext = '';
     }
@@ -1331,7 +1666,13 @@ function createGame() {
 
     // --- the fork ------------------------------------------------------------------------
     const forkId = openFork(cloud, shownStage());
-    view.fork = forkId && cloud ? forkView(forkId, cloud) : null;
+    view.fork = forkId && cloud ? forkView(forkId, cloud) : worldInMiddle() ? lifeForkView() : null;
+
+    // --- life --------------------------------------------------------------------------------
+    view.life = lifeView();
+    view.lifeLadder = lifeLadderViews();
+    view.richRun = cloud?.rich === true;
+    view.richStar = cloud?.rich ? lowerFirst(LIGHT_WORDS[cloud.star as LightId]?.name ?? '') : '';
 
     // --- the system view ------------------------------------------------------------------
     view.systemAvailable = currentPlanets() !== null;
@@ -1367,6 +1708,7 @@ function createGame() {
           x: star.x,
           y: star.y,
           fell: star.fell === true,
+          alive: state.life?.star === star.id,
         };
       })
       .reverse();
@@ -1584,6 +1926,7 @@ function createGame() {
   function refreshField(): void {
     if (!field) return;
     noticePromotion();
+    if (refreshWorldField()) return;
     if (refreshHoleField()) return;
     // No hole in the middle, so no galaxy round it: it closes, keeping its stars as it goes.
     galaxyOpen = false;
@@ -1619,6 +1962,11 @@ function createGame() {
       default:
         break;
     }
+    // A rich cloud's rocks are dark with carbon, and lit by the star forming beside its world,
+    // out of view: red, orange or gold. The light was that star's all along.
+    const rich = state.cloud?.rich === true ? state.cloud : null;
+    if (rich) particleColour = mixRgb(particleColour, CARBON, 0.55);
+    const sun = rich ? stageAt(lightStage(lightOf(rich))).look.core : undefined;
 
     field.setRates({
       // Emission tracks the real spawn rate until it outgrows the screen, then grows
@@ -1651,6 +1999,7 @@ function createGame() {
       // Where the view stands follows mass, not stages, so it never jumps. Between stars it
       // comes back in close for the next run's first speck of dust.
       ladder: state.cloud ? ladderOf(state.totalMassEver) : 0,
+      ...(sun !== undefined ? { sun } : {}),
     });
     // The planets the star has so far. A promotion's new one forms at the turn, when the rest
     // of the new stage arrives, and if the view is open it is seen forming.
@@ -1658,6 +2007,63 @@ function createGame() {
     if (!planets) systemOpen = false;
     field.setSystem(systemOpen, planets ?? []);
     refreshSound();
+  }
+
+  /**
+   * Between stars, once there is life, the field shows its world: still, now that nothing more
+   * falls on it, lit from one side by its star, and changing as life climbs. Returns false when
+   * there is no living world in the middle.
+   */
+  function refreshWorldField(): boolean {
+    const life = state.life;
+    if (!field || !life || !worldInMiddle()) return false;
+    const look = stageAt(PLANET_STAGE).look;
+    const progress = lifeAt(lifeSeconds(state));
+    field.setRates({
+      spawnRate: 0,
+      captureFraction: 0.92,
+      coreScale: look.scale,
+      coreColour: look.core,
+      particleColour: look.particle,
+      particleSize: look.particleSize,
+      particleCount: look.particleCount,
+      orbit: look.orbit,
+      drag: look.drag,
+      lifetime: look.lifetime,
+      width: look.width,
+      grain: look.grain,
+      tilt: look.tilt,
+      body: look.body,
+      budget: state.settings.particleBudget,
+      reducedMotion: state.settings.reducedMotion,
+      density: 0,
+      present: true,
+      // The two moons it caught as it formed, on the orbits they had then.
+      moons: 2,
+      rings: false,
+      sea: life.world === 'ocean' ? 0.08 : -0.16,
+      arid: life.world === 'desert' ? 1 : 0,
+      systemSeed: life.seed,
+      // Where the camera stood as the world was finished, so First Life's turn does not move it.
+      ladder: PLANET_STAGE + 0.999,
+      sun: stageAt(lightStage(life.light)).look.core,
+      life: {
+        ladder: progress.ladder,
+        seconds: progress.seconds,
+        light: life.light,
+        origin: life.origin,
+        leaves: life.leaves,
+        seed: life.seed,
+      },
+    });
+    systemOpen = false;
+    field.setSystem(false, []);
+    // The galaxy round the hole is still there to step back to.
+    if (galaxyOpen && !canSeeGalaxy()) galaxyOpen = false;
+    const galaxy = galaxyStars();
+    field.setGalaxy(galaxyOpen, galaxy.stars, galaxy.shape);
+    refreshSound();
+    return true;
   }
 
   /**
@@ -1722,6 +2128,17 @@ function createGame() {
   /** The drone follows what is in the middle of the screen, and all but stops between stars. */
   function refreshSound(): void {
     if (!ambience) return;
+    // The living world, between stars: in D♭, on the hole's own notes.
+    if (worldInMiddle() && state.life) {
+      const progress = lifeAt(lifeSeconds(state));
+      ambience.setState({
+        stage: PLANET_STAGE,
+        luminous: false,
+        present: true,
+        life: { ladder: progress.ladder, kinds: progress.kinds, world: state.life.world, light: state.life.light },
+      });
+      return;
+    }
     const middle = holeInMiddle();
     const stage = middle ? stageIndexById(middle === 'neutron' ? 'neutronStar' : 'blackHole') : shownStage();
     const body = stageAt(stage).look.body;
@@ -1870,6 +2287,9 @@ function createGame() {
     if (collapsing) {
       collapsing.turnIn -= dt;
       if (collapsing.turnIn <= 0) collapseTurn();
+    } else if (firstLifeing) {
+      firstLifeing.turnIn -= dt;
+      if (firstLifeing.turnIn <= 0) firstLifeTurn();
     } else if (pending) {
       pending.turnIn -= dt;
       if (pending.turnIn <= 0) turn(pending.kind, pending.from, pending.to);
@@ -1883,6 +2303,7 @@ function createGame() {
 
     stepFuture(dt);
     watchSights(dt);
+    watchForFirstLife();
 
     uiTimer -= dt;
     if (uiTimer <= 0) {
@@ -2067,9 +2488,14 @@ function createGame() {
       showSystem(!systemOpen && currentPlanets() !== null);
     },
 
-    /** Answer the fork that is open: an ocean world or a desert, rings or moons. */
-    chooseFork(fork: ForkId, option: string): void {
-      if (!chooseFork(state, fork, option)) return;
+    /**
+     * Answer the fork that is open: an ocean world or a desert, rings or moons; or on a living
+     * world, where life began and what eats light.
+     */
+    chooseFork(fork: ForkId | LifeForkId, option: string): void {
+      const chosen =
+        fork === 'origin' || fork === 'leaves' ? chooseLifeFork(state, fork, option) : chooseFork(state, fork, option);
+      if (!chosen) return;
       save();
       refreshView();
       refreshField();
@@ -2079,6 +2505,16 @@ function createGame() {
     chooseCloud(index: number): void {
       if (collapsing) return;
       if (!chooseCloud(state, index)) return;
+      refreshScene();
+      save();
+      refreshView();
+      refreshField();
+    },
+
+    /** Begin a world from one of the rich clouds on offer. */
+    chooseRich(index: number): void {
+      if (collapsing || firstLifeing) return;
+      if (!chooseRich(state, index)) return;
       refreshScene();
       save();
       refreshView();

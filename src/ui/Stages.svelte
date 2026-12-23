@@ -65,6 +65,26 @@
       </li>
     </ul>
   {/if}
+
+  {#if view.lifeLadder.length > 0}
+    <h2 class="second">Life's ladder</h2>
+    <ol data-testid="life-ladder">
+      {#each view.lifeLadder as rung (rung.id)}
+        <li class:reached={rung.reached} class:current={rung.current}>
+          <span class="marker" aria-hidden="true"></span>
+          <span class="name">{rung.name}</span>
+          <span class="analogue">{rung.reached ? rung.earth : ''}</span>
+          <span class="threshold num">{rung.kinds}</span>
+        </li>
+      {/each}
+    </ol>
+    <p class="note">
+      Earth's, because Earth's is the only history of life anyone knows. It is not fed and not
+      tended: it goes on by itself, there or away, and takes about three weeks from First Life to
+      the edge. The first three billion years pass in about a week, and the last half-billion in
+      more than a week, as the young holes were fed faster.
+    </p>
+  {/if}
 </section>
 
 <style>
