@@ -31,7 +31,7 @@
 
 import type { BodyKind } from '../sim/stages';
 
-export type MomentKind = 'promotion' | 'brief' | 'ignition' | 'collapse';
+export type MomentKind = 'promotion' | 'brief' | 'ignition' | 'collapse' | 'firstLife';
 
 export type Signature = 'rounding' | 'swallow' | 'sweep';
 
@@ -67,6 +67,9 @@ const TIMELINES: Record<MomentKind, Timeline> = {
   // First Dark takes longest of all, and most of it is dark. Its own timeline is below, in
   // `collapse`; these are only the numbers the rest of the class reads.
   collapse: { turnAt: 17, stillest: 0, recover: 3, cross: 3.6, end: 24 },
+  // First Life is slow and quiet: stillness, one glint, its doubling, and the turn at 24 s
+  // (docs/life.md, section 5). Nothing falls; nothing is darkened.
+  firstLife: { turnAt: 24, stillest: 0.05, recover: 4, cross: 4.6, end: 30 },
 };
 
 /** Seconds from the start of a moment of this kind to its turn. The game times the body to it. */
@@ -236,7 +239,7 @@ export class Moment {
   constructor(kind: MomentKind, signature: Signature | null = null) {
     this.kind = kind;
     // First Light is its own signature, and so is First Dark.
-    this.signature = kind === 'ignition' || kind === 'collapse' ? null : signature;
+    this.signature = kind === 'ignition' || kind === 'collapse' || kind === 'firstLife' ? null : signature;
     this.tl = TIMELINES[kind];
     this.pace = this.tl.cross / TIMELINES.promotion.cross;
     const after =

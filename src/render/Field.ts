@@ -52,6 +52,25 @@ export type { MomentKind } from './moment';
  * arithmetic while this side gets to be pure cosmetics at whatever budget the device allows.
  */
 
+/**
+ * Life on the world in the middle, as the field needs it to draw the world. Everything here is
+ * a function of the time since First Life and of the forks; see `sim/life.ts`.
+ */
+export interface WorldLifeSpec {
+  /** Where life is on its ladder: the rung's index plus how far through it, 0 at First Life. */
+  ladder: number;
+  /** Seconds since First Life: the world's own clock, for its seasons. */
+  seconds: number;
+  /** Its star: 0 a red dwarf, 1 an orange dwarf, 2 a yellow dwarf. */
+  light: number;
+  /** Where it began, which is where the first glints are. */
+  origin: 'vents' | 'pools';
+  /** The colour of what eats light. */
+  leaves: 'green' | 'purple';
+  /** The world's own seed, so its coasts and weather are its own. */
+  seed: number;
+}
+
 export interface FieldRates {
   /** Particles per second to emit. A visual rate, clamped — not the economy's. */
   spawnRate: number;
@@ -118,6 +137,14 @@ export interface FieldRates {
    * disc is cooler, so its colour peak falls from about 6800 K towards 4500 K. Eased; left out, 0.
    */
   holeClass?: number;
+  /**
+   * Packed RGB of the light that falls on the body and the rocks, where it is not the body's
+   * own. A rich cloud's world is lit by the star forming beside it, out of view, and so is the
+   * world after: red, orange or gold. Left out, the light is as it always was.
+   */
+  sun?: number;
+  /** Life on the world in the middle, from First Life on. Left out, the world has none. */
+  life?: WorldLifeSpec;
 }
 
 export interface FieldHandle {
@@ -135,7 +162,7 @@ export interface FieldHandle {
    * leads to, which decides whether it carries a signature: the rock pulling itself round,
    * the planet swallowed by its envelope, a star's new temperature spreading across it.
    */
-  promote(spec: { kind: MomentKind; colour: number; to?: BodyKind }): void;
+  promote(spec: { kind: MomentKind; colour: number; to?: BodyKind; origin?: 'vents' | 'pools' }): void;
   /**
    * A rare sight: a comet, a meteor stream, a flare off the star, or a nova in the sky. False
    * if it cannot be shown now — one is already showing, or there is nothing for it to happen

@@ -80,6 +80,18 @@ export interface HoleSound {
   orders: number;
 }
 
+/** Life on the world in the middle, as the drone hears it. See `sim/life.ts`. */
+export interface LifeSound {
+  /** Where life is on its ladder: the rung's index plus how far through it, 0 at First Life. */
+  ladder: number;
+  /** Kinds of life now, one to about nine million: the chord has a voice per order of magnitude. */
+  kinds: number;
+  /** An ocean world's sea, or a desert's wind. */
+  world: 'ocean' | 'desert';
+  /** Its star: 0 a red dwarf, 1 an orange dwarf, 2 a yellow dwarf. */
+  light: number;
+}
+
 export interface DroneState {
   /** Ladder index, 0 for dust. */
   stage: number;
@@ -94,6 +106,12 @@ export interface DroneState {
    * falling in the breath plays at the level of `feed`, silent at 0.
    */
   hole?: HoleSound;
+  /**
+   * The living world in the middle, between stars, from First Life on. While there is one the
+   * key is D♭ major, on the hole's own five notes, and the world is heard as section 11 of
+   * docs/life.md says.
+   */
+  life?: LifeSound;
 }
 
 /** One of your stars, as the far future hears it. */
@@ -1044,6 +1062,15 @@ export interface Ambience {
    * the drone at once, with no bell.
    */
   cancelCollapse(): void;
+  /**
+   * First Life: call as its moment begins. The drone thins to one note and the key turns to D♭;
+   * a phrase, then the phrase over itself, a round, settling into the drone by the turn.
+   */
+  firstLife(): void;
+  /** First Life's turn, at twenty-four seconds, or at once when it began unwatched: its bell. */
+  alive(): void;
+  /** A First Life that will not turn after all: back to the drone at once, with no bell. */
+  cancelFirstLife(): void;
   /** Two holes becoming one, or a neutron star falling into yours: a chirp of `seconds` (1.6). */
   chirp(seconds?: number): void;
   /** Let time pass: the drone becomes your sky as a chord, one quiet voice per star. */
@@ -1252,6 +1279,17 @@ export function createAmbience(): Ambience {
       mode = 'drone';
       resume();
     },
+
+    // First Life's sound is still to be written: until it is, a hush and a bell.
+    firstLife(): void {
+      if (enabled && ctx?.state === 'running' && mode === 'drone') voice?.hush(24);
+    },
+
+    alive(): void {
+      if (enabled && ctx?.state === 'running' && mode === 'drone') voice?.bell();
+    },
+
+    cancelFirstLife(): void {},
 
     chirp(seconds?: number): void {
       if (playing() && mode === 'drone') voice?.chirp(seconds);
