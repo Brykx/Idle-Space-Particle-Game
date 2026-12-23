@@ -3,6 +3,7 @@ import { currentsFlowing, isRunning, tick } from './economy';
 import { stageIndexFor } from './stages';
 import type { GameState } from './state';
 import { holeSuns } from './hole';
+import { lifeProgress } from './life';
 
 /**
  * Offline progress.
@@ -61,6 +62,11 @@ export interface AwayReport {
   /** The mass in the middle of a feeding, in suns, when you left and when you came back. */
   holeBefore: number | null;
   holeAfter: number | null;
+  /** Life's rung when you left, and when you came back, or null without life. */
+  lifeBefore: number | null;
+  lifeAfter: number | null;
+  /** The run was a world's, and it is finished: life is waiting for someone to watch it begin. */
+  world: boolean;
 }
 
 /**
@@ -79,6 +85,8 @@ export function applyOffline(s: GameState, now = Date.now()): AwayReport | null 
   const before = D(s.totalMassEver);
   const stageBefore = stageIndexFor(s.totalMassEver);
   const holeBefore = s.feeding ? holeSuns(s) : null;
+  const lifeBefore = lifeProgress(s)?.index ?? null;
+  const rich = s.cloud?.rich === true;
 
   // Recorded before the catch-up, not after: achievements are awarded inside `tick`, so a
   // stat written afterwards would not be seen until the next one.
@@ -109,5 +117,8 @@ export function applyOffline(s: GameState, now = Date.now()): AwayReport | null 
     completed: wasRunning && !isRunning(s),
     holeBefore,
     holeAfter: holeBefore !== null ? holeSuns(s) : null,
+    lifeBefore,
+    lifeAfter: lifeBefore !== null ? (lifeProgress(s)?.index ?? null) : null,
+    world: rich && wasRunning && !isRunning(s),
   };
 }

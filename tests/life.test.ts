@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { D } from '../src/sim/numbers';
 import { SAVE_VERSION, initialState, type GameState } from '../src/sim/state';
 import { tick } from '../src/sim/economy';
+import { applyOffline } from '../src/sim/offline';
+import { UPGRADE_IDS } from '../src/sim/upgrades';
 import { chooseCloud, offersFor, type StarRecord } from '../src/sim/sky';
 import { capOf, ceilingStageOf, isSpent } from '../src/sim/clouds';
 import { stageIndexById } from '../src/sim/stages';
@@ -314,6 +316,39 @@ describe('life, once it has begun', () => {
     expect(mended.light).toBe(2);
     expect(mended.beganAt).toBe(0);
     expect(['green', 'purple']).toContain(mended.leaves);
+  });
+
+  it('arrives with its achievements, rung by rung, whether watched or not', () => {
+    const s = living();
+    tick(s, 1);
+    expect(s.achievements).toContain('somethingInTheWater');
+    expect(s.achievements).not.toContain('changeInTheAir');
+    s.lastSeen = NOW - (rungStart(rungIndexById('land')) + HOUR) * 1000;
+    applyOffline(s, NOW);
+    expect(s.achievements).toEqual(expect.arrayContaining(['changeInTheAir', 'outOfTheSea']));
+    expect(s.achievements).not.toContain('lookingUp');
+  });
+
+  it('says in the away report how far life climbed', () => {
+    const s = living();
+    s.lastSeen = NOW - 30 * HOUR * 1000;
+    const report = applyOffline(s, NOW)!;
+    expect(report.lifeBefore).toBe(0);
+    expect(report.lifeAfter).toBe(rungIndexById('light'));
+    expect(report.world).toBe(false);
+  });
+
+  it('says in the away report that a world was finished, and leaves First Life to be watched', () => {
+    const s = atTheLimit();
+    // Every current already opened, as it is for anyone who has come this far.
+    for (const id of UPGRADE_IDS) s.levelsEver[id] = 40;
+    chooseRich(s, 2);
+    s.lastSeen = NOW - 400 * HOUR * 1000;
+    const report = applyOffline(s, NOW)!;
+    expect(report.world).toBe(true);
+    expect(worldReady(s)).toBe(true);
+    expect(s.life).toBeNull();
+    expect(report.lifeBefore).toBeNull();
   });
 
   it('keeps a rich cloud under way across a save', () => {
