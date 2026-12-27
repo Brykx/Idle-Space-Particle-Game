@@ -25,6 +25,7 @@ import {
   RING_RADIUS,
 } from './nebula';
 import { FULL_LENS, Moment, QUIET, signatureFor, WEAK_LENS, type MomentKind } from './moment';
+import type { WorldLifeSpec } from './lifeLook';
 import { createLens } from './lens';
 import { createJets } from './jets';
 import { createFutureView, type FutureViewStar } from './futureView';
@@ -52,24 +53,8 @@ export type { MomentKind } from './moment';
  * arithmetic while this side gets to be pure cosmetics at whatever budget the device allows.
  */
 
-/**
- * Life on the world in the middle, as the field needs it to draw the world. Everything here is
- * a function of the time since First Life and of the forks; see `sim/life.ts`.
- */
-export interface WorldLifeSpec {
-  /** Where life is on its ladder: the rung's index plus how far through it, 0 at First Life. */
-  ladder: number;
-  /** Seconds since First Life: the world's own clock, for its seasons. */
-  seconds: number;
-  /** Its star: 0 a red dwarf, 1 an orange dwarf, 2 a yellow dwarf. */
-  light: number;
-  /** Where it began, which is where the first glints are. */
-  origin: 'vents' | 'pools';
-  /** The colour of what eats light. */
-  leaves: 'green' | 'purple';
-  /** The world's own seed, so its coasts and weather are its own. */
-  seed: number;
-}
+// Life on the world in the middle: what the game tells the field, defined with the look it makes.
+export type { WorldLifeSpec } from './lifeLook';
 
 export interface FieldRates {
   /** Particles per second to emit. A visual rate, clamped — not the economy's. */
