@@ -1,5 +1,5 @@
 import { mix, type Cloud } from './clouds';
-import { LIGHTS, rungIndexById, rungStart } from './life';
+import { LIGHTS, rungIndexById, rungStart, type Life } from './life';
 import type { StarRecord } from './sky';
 import { IGNITION_STAGE, stageIndexById } from './stages';
 import { giantOf, worldOf, type GiantFork, type WorldFork } from './system';
@@ -175,6 +175,14 @@ export const LIGHT_SUNS = [0.0057, 0.24, 1] as const;
 export const HABITABLE_AU = [0.99, 1.69] as const;
 /** Where water freezes out of the disc round the Sun, in AU, and giants can gather: the frost line. */
 export const FROST_AU = 2.7;
+
+/**
+ * The world's star as `Life` remembers it, which is the same as its record in the sky: First
+ * Life makes the record from the same cloud, its light, its fork and its seed.
+ */
+export function lifeStarOf(life: Pick<Life, 'light' | 'world' | 'seed'>): LifeStar {
+  return { stage: LIGHTS[life.light] ?? 'yellowDwarf', world: life.world, seed: life.seed };
+}
 
 /** Which of life's three stars a record is: 0 a red dwarf, 1 an orange dwarf, 2 a yellow dwarf. */
 export function lightOfStar(star: Pick<StarRecord, 'stage'>): number {

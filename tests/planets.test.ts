@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { firstCloud, type Cloud } from '../src/sim/clouds';
-import { IGNITION_STAGE, stageIndexById } from '../src/sim/stages';
-import { LIFE_RUNGS, rungIndexById, rungStart } from '../src/sim/life';
+import { IGNITION_STAGE, stageAt, stageIndexById } from '../src/sim/stages';
+import { LIFE_RUNGS, lightStage, rungIndexById, rungStart } from '../src/sim/life';
 import {
   INNER_PERIOD,
   LEAVING_FROM,
@@ -10,6 +10,7 @@ import {
   alivenessAt,
   habitableZone,
   lifeBodiesOf,
+  lifeStarOf,
   lifeSystemOf,
   planetsOf,
   systemSpecOf,
@@ -134,6 +135,17 @@ describe("the world's system", () => {
   const stars: LifeStar[] = STAGES.flatMap((stage) =>
     [1, 2, 3, 7, 42, 99, 1234, 31337].flatMap((seed) => (['ocean', 'desert'] as const).map((world) => ({ stage, world, seed }))),
   );
+
+  it("is the same drawn from life as from its star's record", () => {
+    // First Life makes the record from the light's own stage (endWorldRun, beginLife).
+    for (const light of [0, 1, 2]) {
+      for (const world of ['ocean', 'desert'] as const) {
+        const life = { light, world, seed: 4242 + light };
+        const record = { stage: stageAt(lightStage(light)).id, world, seed: life.seed };
+        expect(lifeSystemOf(lifeStarOf(life))).toEqual(lifeSystemOf(record));
+      }
+    }
+  });
 
   it('is the same system every time for the same star, and another for another', () => {
     for (const star of stars) expect(lifeSystemOf(star)).toEqual(lifeSystemOf({ ...star }));
