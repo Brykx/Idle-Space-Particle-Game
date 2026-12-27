@@ -28,7 +28,8 @@ import { FULL_LENS, Moment, QUIET, signatureFor, WEAK_LENS, type MomentKind } fr
 import { createLens } from './lens';
 import { createJets } from './jets';
 import { createFutureView, type FutureViewStar } from './futureView';
-import { createGalaxyView, skyAlphaAt, stepGalaxyLevel, type GalaxyLife, type GalaxyStar } from './galaxyView';
+import { createGalaxyView, galaxyCamera, skyAlphaAt, stepGalaxyLevel, type GalaxyLife, type GalaxyStar } from './galaxyView';
+import { EDGE_REACHED, EDGE_SECONDS, createEdgeView, edgeAway, edgeFade, stepEdge } from './edgeView';
 import type { GalaxyShape } from '../sim/galaxy';
 import { holeAt, skyDimAt, type FutureShow } from '../sim/future';
 import { DISC_EDGE } from './shading';
@@ -192,6 +193,15 @@ export interface FieldHandle {
   setGalaxy(open: boolean, stars: GalaxyStar[], shape?: GalaxyShape, life?: GalaxyLife | null): void;
   /** Whether this device draws the galaxy at all: it needs the shader bodies. */
   readonly hasGalaxy: boolean;
+  /**
+   * From the galaxy view, step back to the edge: past the galaxy to its neighbours, the web, and
+   * everything that can be seen, and the light leaving now going out as far as it ever can. It
+   * goes out once the galaxy has arrived, and closing the galaxy brings it back in first.
+   * `onEdgeReached` says when the light has stopped.
+   */
+  setEdge(open: boolean): void;
+  /** Whether this device draws the edge: wherever it draws the galaxy. */
+  readonly hasEdge: boolean;
   /**
    * Whether this device bends the sky round a black hole or a neutron star. It needs WebGL 2:
    * without it the sky is drawn straight, as it always was.
@@ -368,6 +378,11 @@ export interface FieldOptions {
   onSight?: (kind: SightKind) => void;
   /** Called when the star is touched in the system view: one tap on it brings you back in. */
   onLeaveSystem?: () => void;
+  /**
+   * Called once each time the edge is watched to its end: when the light leaving now has all but
+   * stopped, or under reduced motion once it has dissolved in.
+   */
+  onEdgeReached?: () => void;
   /** False draws the sky straight round a black hole too, as on a device that cannot bend it. */
   lens?: boolean;
   /** How hard a hole or a neutron star bends the sky, in place of their own: for the gallery. */
@@ -499,6 +514,8 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
   const systemView = bodies ? createSystemView({ dot: glow }) : null;
   /** The galaxy the sky turns out to be, round a supermassive hole: likewise only where the bodies are. */
   const galaxyView = bodies ? createGalaxyView({ dot: glow }) : null;
+  /** And everything past it, to the edge of what can ever be reached: wherever the galaxy is. */
+  const edgeView = galaxyView ? createEdgeView({ dot: glow }) : null;
 
   /** Comets, meteors and flares: behind the body or in front of it, as they are. */
   const sights = createSights(
@@ -511,6 +528,7 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
   if (system) app.stage.addChild(system.back);
   app.stage.addChild(sights.back);
   if (systemView) app.stage.addChild(systemView.back);
+  if (edgeView) app.stage.addChild(edgeView.back);
   if (galaxyView) app.stage.addChild(galaxyView.back);
   app.stage.addChild(occluder);
   // A quasar's jets, behind the hole, so its shadow hides where they begin.
@@ -520,6 +538,7 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
   if (system) app.stage.addChild(system.front);
   if (systemView) app.stage.addChild(systemView.front);
   if (galaxyView) app.stage.addChild(galaxyView.front);
+  if (edgeView) app.stage.addChild(edgeView.front);
   // The far future goes over everything but the sky's own names: its veil covers the field
   // and the hole in the dark, and lifts when the sky comes back.
   const futureView = createFutureView({ dot: textures.particles.star, glow });
@@ -682,6 +701,10 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
   /** The galaxy's own clock, which its stars go round by. */
   let galaxyTime = 0;
   let galaxyKey = '';
+  /** Whether the edge is asked for, how far it has gone out, and whether it has been reached this time. */
+  let edgeOpen = false;
+  let edgeT = 0;
+  let edgeSaid = false;
 
   /** The promotion happening now, if one is. */
   let moment: Moment | null = null;
@@ -961,7 +984,14 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     nebula.alpha = nebulaLevel * (1 - m.dim) * (1 - 0.5 * systemLevel) * (1 - futureDim);
     sky.setDim(Math.max(m.dim, futureDim));
     // Stepping back past the sky: its band opens out into the galaxy's disc, which takes its place.
-    galaxyLevel = galaxyView ? stepGalaxyLevel(galaxyLevel, galaxyOpen, wallDt, rates.reducedMotion) : 0;
+    // The edge goes out from the galaxy once it has arrived, and the galaxy holds while it is out.
+    edgeT = edgeView ? stepEdge(edgeT, edgeOpen && galaxyOpen && galaxyLevel >= 1, wallDt, rates.reducedMotion) : 0;
+    if (edgeT <= 0) edgeSaid = false;
+    else if (!edgeSaid && edgeOpen && edgeT >= (rates.reducedMotion ? EDGE_SECONDS : EDGE_REACHED)) {
+      edgeSaid = true;
+      options.onEdgeReached?.();
+    }
+    galaxyLevel = galaxyView ? stepGalaxyLevel(galaxyLevel, galaxyOpen || edgeT > 0, wallDt, rates.reducedMotion) : 0;
     if (!rates.reducedMotion) galaxyTime += wallDt;
     const galaxyIn = galaxyLevel * galaxyLevel * (3 - 2 * galaxyLevel);
     if (galaxyLevel > 0) sky.view.alpha *= skyAlphaAt(galaxyLevel, rates.reducedMotion);
@@ -972,6 +1002,10 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     // How much the field is flattened on screen. Face-on at Dust, which is the one stage of
     // the field that was already right.
     const squash = 1 - shown.tilt * 0.72;
+    // Stepped back to the edge, the galaxy goes small, and the hole at its heart with it.
+    const galaxyFit = galaxyView ? galaxyCamera(app.screen.width, app.screen.height, squash) : null;
+    const away = galaxyFit && edgeT > 0 ? edgeAway(edgeT, app.screen.width, app.screen.height, galaxyFit.scale, rates.reducedMotion) : 1;
+    const edgeLeft = edgeFade(edgeT, rates.reducedMotion);
 
     // How far the body itself reaches, which is where what falls in lands.
     const reach = lerp(CORE_MIN_RADIUS, CORE_MAX_RADIUS, shown.scale);
@@ -986,7 +1020,8 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     const holePx =
       holeRadius(holeScale) *
       (future ? Math.max(0.001, future.hole.size) : 1) *
-      (1 - 0.92 * Math.min(1, galaxyLevel / 0.7));
+      (1 - 0.92 * Math.min(1, galaxyLevel / 0.7)) *
+      Math.max(0.0003, away);
     holeReach += ((atHole ? holePx * DISC_EDGE - reach : 0) - holeReach) * (1 - Math.exp(-1.5 * dt));
     if (!atHole && Math.abs(holeReach) < 0.01) holeReach = 0;
     geo.coreRadius = reach + holeReach;
@@ -1356,7 +1391,7 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     // Stepped back to the galaxy from a world, the world is one planet of one of the stars on its
     // arms, far too small to see: it goes as the galaxy comes, and its star's mark says where it
     // is. A hole stays, drawn in to the point at the galaxy's heart.
-    const fromWorld = shownBody === 'hole' ? 1 : 1 - galaxyIn;
+    const fromWorld = (shownBody === 'hole' ? 1 : 1 - galaxyIn) * edgeLeft;
     if (bodies) bodies.view.alpha = fromWorld;
     occluder.alpha *= fromWorld;
     halo.alpha *= fromWorld;
@@ -1405,6 +1440,20 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
         dt: wallDt,
         reducedMotion: rates.reducedMotion,
         holeRadius: holePx,
+        away,
+        fade: edgeLeft,
+      });
+    }
+    if (edgeView && galaxyFit) {
+      edgeView.frame({
+        t: edgeT,
+        centreX: geo.centreX,
+        centreY: geo.centreY,
+        width: app.screen.width,
+        height: app.screen.height,
+        camera: galaxyFit,
+        dt: wallDt,
+        reducedMotion: rates.reducedMotion,
       });
     }
 
@@ -1681,6 +1730,12 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
 
     hasGalaxy: galaxyView !== null,
 
+    setEdge(open: boolean): void {
+      edgeOpen = open && edgeView !== null;
+    },
+
+    hasEdge: edgeView !== null,
+
     setFuture(show: FutureShow | null, stars: FutureViewStar[]): void {
       futureShow = show;
       futureT = 0;
@@ -1711,6 +1766,7 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       futureView.destroy();
       jets.destroy();
       galaxyView?.destroy();
+      edgeView?.destroy();
       lens?.destroy();
       resizeObserver.disconnect();
       app.stage.off('pointertap', onTap);
