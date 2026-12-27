@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CHORUS_SONGS,
+  FIRST_LIFE,
   HOLE_ROOT,
+  LIFE_ROOT,
+  SEA,
+  breaker,
+  breakerHarmonics,
+  chorusLevels,
+  chorusSwell,
+  firstLifeRound,
+  lifeChordVoices,
+  lifePitch,
+  songEnvelope,
   chirpCurves,
   evaporationQuanta,
   groupSkyVoices,
@@ -190,5 +202,164 @@ describe('the far future', () => {
     // And it brightens as it climbs.
     const centre = (step: number) => returnGlintPartials(step).reduce((sum, p) => sum + p.weight * Math.log2(p.frequency), 0);
     expect(centre(40)).toBeGreaterThan(centre(0) + 0.5);
+  });
+});
+
+describe('the key of life', () => {
+  it('is D♭ major, on D♭2, whose five notes are the five of the hole\'s B♭ minor', () => {
+    expect(LIFE_ROOT).toBeCloseTo(69.3, 1);
+    expect(fromBflat(LIFE_ROOT)).toBe(3);
+    const classes = new Set(Array.from({ length: 10 }, (_, d) => fromBflat(lifePitch(d))));
+    expect([...classes].sort((a, b) => a - b)).toEqual(PENTATONIC);
+  });
+
+  it('counts its degrees from D♭, five to an octave', () => {
+    expect(lifePitch(0)).toBeCloseTo(LIFE_ROOT, 6);
+    expect(lifePitch(5)).toBeCloseTo(LIFE_ROOT * 2, 6);
+    expect(lifePitch(15)).toBeCloseTo(LIFE_ROOT * 8, 6);
+    for (let d = 0; d < 30; d++) expect(lifePitch(d + 1)).toBeGreaterThan(lifePitch(d));
+  });
+});
+
+describe('the chord that grows', () => {
+  it('has no voice for one kind of life, one for ten, and a voice for each order of magnitude after', () => {
+    const sounding = (kinds: number) => lifeChordVoices(kinds).reduce((sum, v) => sum + v.level, 0);
+    expect(sounding(1)).toBe(0);
+    expect(sounding(10)).toBeCloseTo(1, 6);
+    expect(sounding(1000)).toBeCloseTo(3, 6);
+    expect(sounding(9e6)).toBeCloseTo(Math.log10(9e6), 6);
+    expect(sounding(1e12)).toBe(7);
+  });
+
+  it('fills each voice in turn, from the lowest', () => {
+    const voices = lifeChordVoices(3e4);
+    expect(voices.map((v) => v.level)).toEqual([1, 1, 1, 1, expect.closeTo(Math.log10(3), 6), 0, 0]);
+    for (let i = 1; i < voices.length; i++) {
+      expect(voices[i]?.frequency).toBeGreaterThan(voices[i - 1]?.frequency ?? 0);
+    }
+  });
+
+  it('is in key, from D♭4 up, every voice of it over 100 Hz', () => {
+    const voices = lifeChordVoices(9e6);
+    expect(voices[0]?.frequency).toBeCloseTo(LIFE_ROOT * 4, 6);
+    for (const { frequency } of voices) {
+      expect(PENTATONIC).toContain(fromBflat(frequency));
+      expect(frequency).toBeGreaterThan(100);
+    }
+  });
+});
+
+describe("First Life's round", () => {
+  const notes = firstLifeRound();
+  const byVoice = (v: number) => notes.filter((n) => n.voice === v);
+
+  it('is one phrase alone, from six seconds to ten, then the round', () => {
+    const alone = notes.filter((n) => n.time < FIRST_LIFE.round);
+    expect(alone[0]?.time).toBe(FIRST_LIFE.phrase);
+    expect(new Set(alone.map((n) => n.voice))).toEqual(new Set([0]));
+    expect(Math.max(...alone.map((n) => n.time + n.length))).toBeLessThanOrEqual(FIRST_LIFE.round);
+  });
+
+  it('brings in another voice each second from ten, at most four at once', () => {
+    const entries = [0, 1, 2, 3].map((v) => byVoice(v).find((n) => n.time >= FIRST_LIFE.round)?.time);
+    expect(entries).toEqual([10, 11, 12, 13]);
+    expect(new Set(notes.map((n) => n.voice)).size).toBeLessThanOrEqual(4);
+  });
+
+  it('sings the same phrase in every voice, an octave apart at most', () => {
+    const phrase = (v: number) => byVoice(v).slice(0, 8);
+    const first = phrase(0);
+    for (let v = 1; v < 4; v++) {
+      const mine = phrase(v);
+      expect(mine.length).toBe(first.length);
+      const shift = Math.log2((mine[0]?.frequency ?? 1) / (first[0]?.frequency ?? 1));
+      expect(Math.abs(shift)).toBeLessThanOrEqual(1);
+      mine.forEach((note, i) => {
+        expect(note.time - (mine[0]?.time ?? 0)).toBeCloseTo((first[i]?.time ?? 0) - (first[0]?.time ?? 0), 9);
+        expect(Math.log2(note.frequency / (first[i]?.frequency ?? 1))).toBeCloseTo(shift, 9);
+      });
+    }
+  });
+
+  it('is pentatonic in D♭, over 100 Hz, and ends on D♭ in time to settle into the drone', () => {
+    for (const note of notes) {
+      expect(PENTATONIC).toContain(fromBflat(note.frequency));
+      expect(note.frequency).toBeGreaterThan(100);
+      expect(note.level).toBeGreaterThan(0);
+      expect(note.level).toBeLessThanOrEqual(1);
+    }
+    const last = notes[notes.length - 1];
+    expect(fromBflat(last?.frequency ?? 0)).toBe(3);
+    expect(last?.frequency).toBeCloseTo(LIFE_ROOT * 4, 6);
+    expect((last?.time ?? 0) + (last?.length ?? 0)).toBeLessThanOrEqual(FIRST_LIFE.settle + 1);
+  });
+
+  it('turns the key while only one note is left, before the phrase', () => {
+    expect(FIRST_LIFE.keyTurn).toBeGreaterThan(4);
+    expect(FIRST_LIFE.keyTurn).toBeLessThan(FIRST_LIFE.phrase);
+    expect(FIRST_LIFE.turn).toBe(24);
+  });
+});
+
+describe('the chorus', () => {
+  it('is silent until Land, comes in song by song, and is whole before Minds, which add nothing', () => {
+    expect(chorusLevels(0)).toEqual([0, 0, 0]);
+    expect(chorusLevels(6.99)).toEqual([0, 0, 0]);
+    expect(chorusLevels(7.2)[0]).toBeGreaterThan(0);
+    expect(chorusLevels(9)).toEqual([1, 1, 1]);
+    expect(chorusLevels(12)).toEqual([1, 1, 1]);
+    let before = chorusLevels(6);
+    for (let ladder = 6; ladder <= 10; ladder += 0.05) {
+      const now = chorusLevels(ladder);
+      now.forEach((level, i) => expect(level).toBeGreaterThanOrEqual(before[i] ?? 0));
+      before = now;
+    }
+  });
+
+  it('sings high and in key, where a phone is loudest', () => {
+    for (const song of CHORUS_SONGS) {
+      const frequency = lifePitch(song.degree);
+      expect(PENTATONIC).toContain(fromBflat(frequency));
+      expect(frequency).toBeGreaterThan(2500);
+      expect(frequency).toBeLessThan(5000);
+    }
+  });
+
+  it('swells with the turn into night, except under a red dwarf, whose world never turns', () => {
+    expect(chorusSwell(0)).toBe(0);
+    expect(chorusSwell(1)).toBeGreaterThan(0.2);
+    expect(chorusSwell(2)).toBeLessThan(0.5);
+  });
+
+  it('pulses: each song is pulses from nothing, between nothing and one, with rests', () => {
+    for (const song of CHORUS_SONGS) {
+      const envelope = songEnvelope(song, 8000);
+      expect(envelope.length).toBe(Math.round(song.period * 8000));
+      expect(envelope[0]).toBe(0);
+      expect(Math.max(...envelope)).toBeCloseTo(1, 2);
+      expect(Math.min(...envelope)).toBeGreaterThanOrEqual(0);
+      const resting = envelope.filter((v) => v === 0).length / envelope.length;
+      expect(resting).toBeGreaterThan(0.2);
+    }
+  });
+});
+
+describe('the sea', () => {
+  it('breaks quickly and draws back slowly, and an oscillator playing it peaks at one', () => {
+    const { real, imag } = breakerHarmonics();
+    const wave = Array.from({ length: 400 }, (_, i) => breaker(i / 400, real, imag));
+    const crest = wave.indexOf(Math.max(...wave)) / 400;
+    const trough = wave.indexOf(Math.min(...wave)) / 400;
+    expect(Math.max(...wave.map(Math.abs))).toBeCloseTo(1, 2);
+    // Up in about a quarter of a wave, down over the rest of it.
+    const rising = (crest - trough + 1) % 1;
+    expect(rising).toBeGreaterThan(0.2);
+    expect(rising).toBeLessThan(0.4);
+  });
+
+  it('never quite falls silent between waves, nor swells past twice its rest', () => {
+    const depth = SEA.swells.reduce((sum, s) => sum + s.depth, 0);
+    expect(SEA.rest - depth).toBeGreaterThan(0.2);
+    expect(SEA.rest + depth).toBeLessThan(2 * SEA.rest);
   });
 });
