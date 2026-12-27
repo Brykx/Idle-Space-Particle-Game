@@ -5,7 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Let time pass</title>
     <style>
-      html, body { margin: 0; height: 100%; overflow: hidden; background: #05070f; }
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #02030a; }
+      /* The game's own background behind its canvas, as src/ui/App.svelte draws it. */
+      body { background: radial-gradient(ellipse at center, #070b1a 0%, #03040b 64%, #02030a 100%); }
       #field { position: fixed; inset: 0; }
       /* The game's caption, as src/ui/Whisper.svelte draws it. */
       #caption {

@@ -1,4 +1,4 @@
-import { Container, Particle, ParticleContainer, Sprite, Text, Texture } from 'pixi.js';
+import { Container, Graphics, Particle, ParticleContainer, Sprite, Text, Texture } from 'pixi.js';
 import { BACK, STARS_END, holeAt, trailAt, turnAt, type FutureShow, type FutureStar } from '../sim/future';
 
 /**
@@ -19,6 +19,17 @@ import { BACK, STARS_END, holeAt, trailAt, turnAt, type FutureShow, type FutureS
  *
  * Cheap on purpose: the rings are short soft segments in one particle container, a few
  * thousand at most, and the stars are two sprites each. Names are made only while they show.
+ *
+ * **With life**, each star with life round it has a third sprite, a soft gold-green glow, the
+ * galaxy view's colour for a star life has reached: it burns with its star, goes out when it
+ * does, and comes back with it in the Return. Its ring takes a little of the same colour, so
+ * the stars with life can be told among the rings, and its name is written in it.
+ *
+ * Watched from the world, the world is in the middle in place of the hole. It hides the stars
+ * whose rings are behind it, as the sky's own are. When its star goes out its light goes too —
+ * reddened first as a Sun swells, or blued as a red dwarf turns blue — and it is a dark shape,
+ * then nothing, as even the cold matter is gone; it comes back with the present. The hole's last
+ * light is then where the hole is, far off in the sky: a point, and not the whole screen.
  */
 
 /** One of your stars, as the view needs it: its place in the sky (0..1, as in a `StarRecord`) and its colour. */
@@ -47,6 +58,8 @@ export interface FutureViewFrame {
   /** Pixels at the top and the bottom of the screen that names keep clear of: the caption, the controls. */
   clearTop?: number;
   clearBottom?: number;
+  /** The world in the middle, when it is the world there and not the hole: its radius on screen, in pixels. */
+  world?: { radius: number };
 }
 
 export interface FutureViewLayer {
@@ -85,6 +98,34 @@ const BLUE_DWARF = 0xa9c4ff;
 /** The gas a Sun sheds: oxygen's teal and hydrogen's rose, as planetary nebulae glow. */
 const SHED = 0x9fd8d2;
 const SUPERNOVA = 0xf4f7ff;
+/** A red giant's light on its world: deeper than the giant looks, so that on a bright world it reads as light, not white. */
+const GIANT_LIGHT = 0xff7e3e;
+/** The soft gold-green of a star with life round it: the galaxy view's `LIFE_GLOW`, the same everywhere life is shown. */
+export const LIFE_GLOW = 0xd2e59a;
+/** A name with life round it, in a lighter gold-green that reads as type. */
+const LIFE_NAME = 0xe6efc8;
+/** How much of life's colour a living star's ring takes. */
+const LIFE_RING = 0.35;
+/**
+ * The game's background behind the canvas, as src/ui/App.svelte draws it: a radial gradient,
+ * an ellipse through the corners, from the middle out. The world's shade is a patch of it, so
+ * that once the world is gone it is simply not there. Keep the two the same.
+ */
+const BACKGROUND: ReadonlyArray<readonly [number, number]> = [
+  [0, 0x070b1a],
+  [0.64, 0x03040b],
+  [1, 0x02030a],
+];
+
+/** The background's colour a fraction `d` of the way out along its ellipse. */
+export function backgroundAt(d: number): number {
+  for (let i = 1; i < BACKGROUND.length; i++) {
+    const [to, colour] = BACKGROUND[i] as readonly [number, number];
+    const [from, before] = BACKGROUND[i - 1] as readonly [number, number];
+    if (d <= to) return mixColour(before, colour, (d - from) / (to - from));
+  }
+  return (BACKGROUND[BACKGROUND.length - 1] as readonly [number, number])[1];
+}
 
 /** Seconds of the show a star takes to swell before it sheds its gas, or to turn blue before it fades. */
 const SWELL = 3;
@@ -197,6 +238,50 @@ export function starLookAt(star: FutureStar, colour: number, show: FutureShow, t
   };
 }
 
+/**
+ * How strongly a star's life glows at `t`, 0..1: from the start while it burns, out as it goes —
+ * at once for a supernova — and back with it in the Return, a breath after its glint, until the
+ * show hands over to the sky. Zero for a star with no life round it.
+ */
+export function lifeGlowAt(star: FutureStar, show: FutureShow, t: number): number {
+  if (!star.living) return 0;
+  const fade = t >= show.times.back ? clamp01(1 - (t - show.times.back) / BACK) : 1;
+  if (t >= star.back) return clamp01((t - star.back - 0.25) / 0.9) * fade;
+  if (t < star.end) return 1;
+  return Math.exp(-(t - star.end) / (star.how === 'supernova' ? 0.12 : 0.35));
+}
+
+/**
+ * The world in the middle, watched from: how dark it is (0 lit, 1 gone), and the colour and
+ * strength of the light its star throws on it at its end, a red giant's or a blue dwarf's.
+ * Nothing changes until its star goes; it is dimmed then to what a white dwarf would leave, cools
+ * to dark as its remnant does, is gone with the protons, and comes back with the present.
+ */
+export function worldAt(show: FutureShow, t: number): { dark: number; flush: number; flushColour: number } {
+  const home = show.life?.from === 'world' ? show.stars.find((star) => star.home) : undefined;
+  if (!home) return { dark: 0, flush: 0, flushColour: GIANT_LIGHT };
+  const lift = t >= show.times.back ? clamp01(1 - (t - show.times.back) / BACK) : 1;
+  const e = home.end;
+  const before = home.how === 'blue-dwarf' ? BLUE : SWELL;
+  let dark = 0;
+  if (t >= e) {
+    const out = clamp01((t - e) / 1.2);
+    const cool = clamp01((t - e) / Math.max(1e-6, STARS_END - e));
+    const gone = clamp01((t - show.times.protons) / 2.5);
+    dark = Math.max(0.8 * out * out * (3 - 2 * out) + 0.15 * cool, gone);
+  }
+  let flush = 0;
+  if (home.how !== 'supernova') {
+    if (t > e - before && t < e) flush = (t - (e - before)) / before;
+    else if (t >= e) flush = Math.exp(-(t - e) / 0.6);
+  }
+  return {
+    dark: Math.min(1, dark) * lift,
+    flush: flush * lift,
+    flushColour: home.how === 'blue-dwarf' ? BLUE_DWARF : GIANT_LIGHT,
+  };
+}
+
 // --------------------------------------------------------------------------------- the view
 
 /**
@@ -257,6 +342,8 @@ interface Drawn {
   point: Sprite;
   glow: Sprite;
   flare: Sprite;
+  /** Life's glow round it, for a star with life round it. */
+  life: Sprite | null;
   segments: Particle[];
   /** The colour its segments were last tinted. */
   tinted: number;
@@ -295,7 +382,46 @@ export function createFutureView(textures: { dot: Texture; glow: Texture }): Fut
     hole.addChild(sprite);
   }
   const labels = new Container();
-  view.addChild(veil, trails, flares, glows, points, hole, labels);
+  // The world's shade, under the rings: a patch of the background over it and the air its star
+  // lit, so that it dims to a dark shape and then is gone. Built only for a world, and again
+  // only when the screen or the world changes size.
+  const shade = new Graphics();
+  let shadeKey = '';
+  // And the light its star throws on it at the end, a red giant's or a blue dwarf's, on its
+  // disc and in its air.
+  const flush = new Graphics().circle(0, 0, 256).fill({ color: 0xffffff });
+  const flushAir = new Sprite(textures.glow);
+  flushAir.anchor.set(0.5);
+  flush.blendMode = 'add';
+  flushAir.blendMode = 'add';
+  for (const node of [shade, flush, flushAir]) node.visible = false;
+  view.addChild(veil, shade, flush, flushAir, trails, flares, glows, points, hole, labels);
+
+  /**
+   * The background over the world, as rings of ellipses each its own colour, out to past the
+   * world's air: at that size the steps between them are far below one level of colour, and the
+   * last is the background's own colour where it lies, so there is no edge. Rings and not
+   * nested discs, which would each take the shade's alpha over the last and darken the middle.
+   */
+  function buildShade(f: FutureViewFrame, radius: number): void {
+    const key = `${f.width}x${f.height}:${radius.toFixed(1)}:${f.centreX.toFixed(1)},${f.centreY.toFixed(1)}`;
+    if (key === shadeKey) return;
+    shadeKey = key;
+    const rx = f.width / Math.SQRT2;
+    const ry = f.height / Math.SQRT2;
+    const off = Math.hypot(f.centreX - f.width / 2, f.centreY - f.height / 2);
+    const most = Math.min(1, (radius * 1.5 + off) / Math.max(1, Math.min(rx, ry)));
+    const rings = 24;
+    shade.clear();
+    const x = f.width / 2;
+    const y = f.height / 2;
+    for (let k = 1; k <= rings; k++) {
+      const d = (most * k) / rings;
+      shade.ellipse(x, y, d * rx, d * ry).fill({ color: backgroundAt(d - most / (2 * rings)) });
+      const inner = (most * (k - 1)) / rings;
+      if (k > 1) shade.ellipse(x, y, inner * rx, inner * ry).cut();
+    }
+  }
 
   let show: FutureShow | null = null;
   let drawn: Drawn[] = [];
@@ -310,6 +436,7 @@ export function createFutureView(textures: { dot: Texture; glow: Texture }): Fut
       d.point.destroy();
       d.glow.destroy();
       d.flare.destroy();
+      d.life?.destroy();
     }
     drawn = [];
     trails.particleChildren.length = 0;
@@ -322,7 +449,12 @@ export function createFutureView(textures: { dot: Texture; glow: Texture }): Fut
     const label = new Container();
     const name = new Text({
       text: star.name,
-      style: { fontFamily: 'ui-sans-serif, system-ui, -apple-system, sans-serif', fontSize: 15, fill: 0xeef2ff, letterSpacing: 0.5 },
+      style: {
+        fontFamily: 'ui-sans-serif, system-ui, -apple-system, sans-serif',
+        fontSize: 15,
+        fill: star.living ? LIFE_NAME : 0xeef2ff,
+        letterSpacing: 0.5,
+      },
       resolution,
     });
     const detail = new Text({
@@ -342,8 +474,11 @@ export function createFutureView(textures: { dot: Texture; glow: Texture }): Fut
    * all the way round, so any of it is where it was; held still, it is only where it is.
    */
   function wentAt(d: Drawn, f: FutureViewFrame, base: number, reach: number): { x: number; y: number } {
-    const r = d.reach * reach;
-    const angle = d.angle + base + (f.reducedMotion ? 0 : turnAt(d.star.end));
+    return onRing(f, d.reach * reach, d.angle + base + (f.reducedMotion ? 0 : turnAt(d.star.end)));
+  }
+
+  /** The place at `angle` on a ring of radius `r` round the middle, or the nearest on it that is on the screen and clear of the caption. */
+  function onRing(f: FutureViewFrame, r: number, angle: number): { x: number; y: number } {
     const point = (a: number) => ({ x: f.centreX + Math.cos(a) * r, y: f.centreY + Math.sin(a) * r });
     if (f.reducedMotion) return point(angle);
     const top = (f.clearTop ?? 0) + 24;
@@ -461,6 +596,7 @@ export function createFutureView(textures: { dot: Texture; glow: Texture }): Fut
           glow: make(textures.glow, glows),
           point: make(textures.dot, points),
           flare: make(textures.glow, flares),
+          life: star.living ? make(textures.glow, glows) : null,
           segments,
           tinted: colour,
         };
@@ -480,10 +616,29 @@ export function createFutureView(textures: { dot: Texture; glow: Texture }): Fut
       const closed = arc / (Math.PI * 2);
       const at = (d: Drawn, angle: number) => ({ x: cx + Math.cos(angle) * d.reach * reach, y: cy + Math.sin(angle) * d.reach * reach });
 
+      // The world in the middle hides what is behind it: every ring is round the middle, so a
+      // star is behind it all the way round or not at all.
+      const behind = (d: Drawn): boolean => f.world !== undefined && d.reach * reach < f.world.radius * 1.04;
+
       for (const d of drawn) {
         const look = starLookAt(d.star, d.colour, show, t);
         const angle = d.angle + base + (look.turning ? turn : 0);
         const p = at(d, angle);
+        const hidden = behind(d);
+        if (hidden) look.light = look.flare = look.trail = 0;
+
+        // Life round it, a soft gold-green, while it burns and once it is back.
+        const lifeGlow = hidden ? 0 : lifeGlowAt(d.star, show, t);
+        if (d.life) {
+          d.life.visible = lifeGlow > 0.004 && look.light > 0.002;
+          if (d.life.visible) {
+            d.life.position.set(p.x, p.y);
+            d.life.tint = LIFE_GLOW;
+            d.life.alpha = Math.min(1, 0.3 * lifeGlow * Math.min(1, look.light) * (1 + 0.5 * look.glint));
+            d.life.scale.set((d.glowPx * 2.4 * Math.min(2, look.size)) / glowWidth());
+          }
+        }
+        const ringColour = lifeGlow > 0 ? mixColour(look.colour, LIFE_GLOW, LIFE_RING * lifeGlow) : look.colour;
 
         // The point, and the glow round it.
         d.point.visible = look.light > 0.002;
@@ -517,9 +672,9 @@ export function createFutureView(textures: { dot: Texture; glow: Texture }): Fut
           for (const s of segments) s.alpha = 0;
           continue;
         }
-        if (d.tinted !== look.colour) {
-          for (const s of segments) s.tint = look.colour;
-          d.tinted = look.colour;
+        if (d.tinted !== ringColour) {
+          for (const s of segments) s.tint = ringColour;
+          d.tinted = ringColour;
         }
         const r = d.reach * reach;
         const k = segments.length;
@@ -545,9 +700,38 @@ export function createFutureView(textures: { dot: Texture; glow: Texture }): Fut
         }
       }
 
-      // --- the hole: hotter and smaller as it evaporates, then everything it had left at once
+      // --- the world in the middle, watched from: dark once its star is gone
+      const world = f.world && show.life?.from === 'world' ? worldAt(show, t) : null;
+      const worldRadius = f.world?.radius ?? 0;
+      shade.visible = world !== null && world.dark > 0.002 && worldRadius > 0;
+      flush.visible = world !== null && world.flush > 0.004 && worldRadius > 0;
+      flushAir.visible = flush.visible;
+      if (world && shade.visible) {
+        buildShade(f, worldRadius);
+      }
+      if (world && flush.visible) {
+        flush.position.set(cx, cy);
+        flush.tint = world.flushColour;
+        flush.alpha = 0.34 * world.flush;
+        flush.scale.set((worldRadius * 0.995) / 256);
+        flushAir.position.set(cx, cy);
+        flushAir.tint = world.flushColour;
+        flushAir.alpha = 0.22 * world.flush;
+        flushAir.scale.set((worldRadius * 3.2) / glowWidth());
+      }
+
+      // --- the hole: hotter and smaller as it evaporates, then everything it had left at once.
+      // Watched from the world it is far off, where it is in the sky: a point, and its light.
+      // Its place on its star's ring, turned to where the sky was when its last light began, and
+      // on the screen: by then nothing else is left to show the sky turning.
+      const far = show.life?.from === 'world';
+      const holeStar = far && show.life?.hole !== null && show.life?.hole !== undefined ? drawn[show.life.hole] : undefined;
+      const holeAngle = (holeStar?.angle ?? -0.6) + base + (f.reducedMotion || !show.hole ? 0 : turnAt(show.hole.from));
+      const holePlace = far ? onRing(f, (holeStar?.reach ?? 0.55) * reach, holeAngle) : { x: cx, y: cy };
+      const hx = holePlace.x;
+      const hy = holePlace.y;
       const h = holeAt(show, t);
-      const shadow = Math.max(4, f.holeRadius);
+      const shadow = far ? 2.5 : Math.max(4, f.holeRadius);
       heat.visible = show.hole !== null && h.heat > 0 && h.shown > 0;
       halo.visible = heat.visible;
       if (heat.visible) {
@@ -557,11 +741,11 @@ export function createFutureView(textures: { dot: Texture; glow: Texture }): Fut
             : h.heat < 0.75
               ? mixColour(0xffa060, 0xfff6ea, (h.heat - 0.4) / 0.35)
               : mixColour(0xfff6ea, 0xcfe0ff, (h.heat - 0.75) / 0.25);
-        heat.position.set(cx, cy);
+        heat.position.set(hx, hy);
         heat.tint = colour;
         heat.alpha = 0.06 + 0.94 * Math.pow(h.heat, 1.6);
         heat.scale.set((2 * shadow * (0.6 + 2.2 * h.size)) / glowWidth());
-        halo.position.set(cx, cy);
+        halo.position.set(hx, hy);
         halo.tint = colour;
         halo.alpha = 0.3 * h.heat * h.heat;
         halo.scale.set((2 * shadow * (2 + 4 * h.heat)) / glowWidth());
@@ -571,13 +755,14 @@ export function createFutureView(textures: { dot: Texture; glow: Texture }): Fut
       flash.visible = sinceFlash >= 0 && sinceFlash < 4;
       bloom.visible = flash.visible;
       if (flash.visible) {
-        const big = Math.max(f.width, f.height);
+        // From far off it lights the sky round it, not all of it.
+        const big = Math.max(f.width, f.height) * (far ? 0.16 : 1);
         const spread = (tau: number) => (f.reducedMotion ? 1 : 1 - Math.exp(-sinceFlash / tau));
-        flash.position.set(cx, cy);
+        flash.position.set(hx, hy);
         flash.tint = 0xffffff;
         flash.alpha = Math.min(1, 1.3 * (1 - Math.exp(-sinceFlash / 0.02)) * Math.exp(-sinceFlash / 0.4));
         flash.scale.set((2 * Math.max(shadow * 2, big * (0.08 + 0.22 * spread(0.25)))) / glowWidth());
-        bloom.position.set(cx, cy);
+        bloom.position.set(hx, hy);
         bloom.tint = mixColour(0xffffff, 0xcfdcff, sinceFlash / 1.2);
         bloom.alpha = 0.5 * (1 - Math.exp(-sinceFlash / 0.05)) * Math.exp(-sinceFlash / 1.1);
         bloom.scale.set((2 * big * (0.35 + 0.75 * spread(0.6))) / glowWidth());
@@ -593,6 +778,9 @@ export function createFutureView(textures: { dot: Texture; glow: Texture }): Fut
       veil.position.set(0, 0);
       veil.width = f.width;
       veil.height = f.height;
+      // The world's shade is over the veil, which would leave a patch of the background lit in
+      // the dark: it gives way to the veil as the veil comes, and is under it in effect.
+      if (world && shade.visible) shade.alpha = world.dark * (1 - veil.alpha);
 
       placeLabels(f, base, reach);
     },

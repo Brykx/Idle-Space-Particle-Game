@@ -1433,6 +1433,8 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
         // Clear of the line at the top and the caption at the bottom.
         clearTop: 120,
         clearBottom: Math.min(220, app.screen.height * 0.3),
+        // --- life: watched from the world, it is in the middle in place of the hole.
+        ...(shownBody === 'world' ? { world: { radius } } : {}),
       });
     }
 

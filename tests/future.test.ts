@@ -511,7 +511,7 @@ describe('let time pass, with life', () => {
     expect(ends(show).filter((e) => e.lastLiving)).toEqual([last]);
     // Linnet, the red dwarf let go as soon as it lit, is the lightest star there is, and the last.
     expect(last?.name).toBe('Linnet');
-    expect(show.life).toEqual({ from: 'world', home: ends(show).find((e) => e.home)?.t, last: last?.t });
+    expect(show.life).toEqual({ from: 'world', home: ends(show).find((e) => e.home)?.t, last: last?.t, hole: 8 });
   });
 
   it("says its world is dark when its star goes out, and that life had already left it", () => {

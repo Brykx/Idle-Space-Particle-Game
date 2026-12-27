@@ -310,6 +310,11 @@ export interface FutureShow {
     home: number | null;
     /** Show time at which the last star with life round it goes out. */
     last: number | null;
+    /**
+     * Where the hole is in the sky, for its last light watched from the world: the index of the
+     * star whose neutron star it was, or null if that is not known or not in the sky.
+     */
+    hole: number | null;
   };
 }
 
@@ -641,7 +646,16 @@ export function futureOf(sky: readonly StarRecord[], hole: FutureHole | null, li
       returnFrom,
       back,
     },
-    ...(life ? { life: { from: fromWorld ? ('world' as const) : ('hole' as const), home: homeStar?.end ?? null, last: lastLiving?.end ?? null } } : {}),
+    ...(life
+      ? {
+          life: {
+            from: fromWorld ? ('world' as const) : ('hole' as const),
+            home: homeStar?.end ?? null,
+            last: lastLiving?.end ?? null,
+            hole: hole?.star !== undefined ? (stars.find((star) => star.id === hole.star)?.index ?? null) : null,
+          },
+        }
+      : {}),
   };
 }
 

@@ -1,9 +1,12 @@
 import { Application, Graphics, Sprite } from 'pixi.js';
 import { createAmbience } from '../src/audio/ambience';
 import { createFutureView } from '../src/render/futureView';
+import { quadMesh, setRgb } from '../src/render/impostor';
+import { BODY_SHADERS } from '../src/render/shading';
 import { makeSceneTextures } from '../src/render/textures';
 import { mix, rng } from '../src/sim/clouds';
-import { captionAt, eventsBetween, futureOf, holeAt, playCue, powerOfTen, yearsAt } from '../src/sim/future';
+import { captionAt, eventsBetween, futureOf, holeAt, playCue, powerOfTen, yearsAt, type FutureLife } from '../src/sim/future';
+import { LIGHTS } from '../src/sim/life';
 import type { StarRecord } from '../src/sim/sky';
 import { ACCRETION_STAGES, IGNITION_STAGE, STAGES, ceilingMass, stageAt, stageIndexById } from '../src/sim/stages';
 
@@ -27,6 +30,14 @@ import { ACCRETION_STAGES, IGNITION_STAGE, STAGES, ceilingMass, stageAt, stageIn
  *   &rm              reduced motion: no turn and no smear, the stars go out in place
  *   &sound           tap to listen: the cues played through the game's own ambience
  *   &label=0         without the line of numbers at the bottom
+ *
+ * With life, which is how the game offers it once there is life:
+ *
+ *   &life            life began round the sixth star, and has reached half the others; watched
+ *                    from its world, which is in the middle in place of the hole
+ *   &light=red       its star: red, orange or yellow (the default)
+ *   &living=0.2      how many of the other stars life has reached, as a fraction, or all, or none
+ *   &from=hole       watched from the hole instead, as before there was life
  *
  * For scripted screenshots: `window.futureSeek(t)` holds the show at `t`, and
  * `window.futureShow` is the schedule being played.
@@ -130,14 +141,35 @@ const sky = fakeSky(count, Number(params.get('seed') ?? 1));
 const holeStar = sky.find((s) => s.stage === 'blueGiant' || s.stage === 'blueSupergiant');
 const suns = Number(params.get('suns') ?? 4.3e6);
 const hole = params.get('hole') === '0' ? null : { suns: Number.isFinite(suns) && suns > 0 ? suns : 4.3e6, ...(holeStar ? { star: holeStar.id } : {}) };
-const show = futureOf(sky, hole);
+
+// Life: round the sixth star, made of a rich cloud as a red, orange or yellow dwarf, and out
+// from there to some of the rest, picked by a hash so the same sky always has the same ones.
+const light = Math.max(0, ['red', 'orange', 'yellow'].indexOf(params.get('light') ?? 'yellow'));
+const homeRecord = params.has('life') ? sky[5] : undefined;
+if (homeRecord) {
+  homeRecord.stage = LIGHTS[light] ?? 'yellowDwarf';
+  homeRecord.completed = true;
+  const [, to] = classOrders(light);
+  homeRecord.orders = to;
+}
+const reachedShare = params.get('living') === 'all' ? 1 : params.get('living') === 'none' ? 0 : Number(params.get('living') ?? 0.5);
+const life: FutureLife | null = homeRecord
+  ? {
+      star: homeRecord.id,
+      living: new Set(sky.filter((s) => s !== homeRecord && ((s.id * 0.6180339887) % 1) < reachedShare).map((s) => s.id)),
+      from: params.get('from') === 'hole' ? 'hole' : 'world',
+    }
+  : null;
+const fromWorld = life?.from === 'world';
+const show = futureOf(sky, hole, life);
 
 // --------------------------------------------------------------------------------- the page
 
 const app = new Application();
 await app.init({
   resizeTo: parent,
-  background: '#05070f',
+  // Over the page's own background, as the game's canvas is: see future.html.
+  backgroundAlpha: 0,
   antialias: false,
   autoDensity: true,
   resolution: Math.min(window.devicePixelRatio || 1, 2),
@@ -154,12 +186,21 @@ glow.anchor.set(0.5);
 glow.blendMode = 'add';
 glow.tint = 0xffb070;
 
+/** From its world, a stand-in for the field's world: the world's own shader, lit by its star from one side. */
+const worldSpec = BODY_SHADERS.world;
+const world = fromWorld ? quadMesh(worldSpec.fragment, 'world', worldSpec.extent, worldSpec.seed) : null;
+if (world) {
+  world.mesh.blendMode = worldSpec.blend;
+  world.uniforms.uSea = 0.08;
+  setRgb(world.uniforms.uTint as Float32Array, stageAt(stageIndexById('planet')).look.core);
+}
+
 const future = createFutureView({ dot: textures.particles.star, glow: textures.glow });
 future.setShow(
   show,
   sky.map((s) => ({ x: s.x, y: s.y, colour: stageAt(stageIndexById(s.stage)).look.core })),
 );
-app.stage.addChild(glow, standIn, future.view);
+app.stage.addChild(glow, standIn, ...(world ? [world.mesh] : []), future.view);
 
 const reducedMotion = params.has('rm');
 const speed = Number(params.get('speed') ?? 1) || 1;
@@ -200,7 +241,15 @@ function draw(): void {
   const cy = h / 2;
   const radius = Math.min(w, h) * 0.05;
 
-  const shown = holeAt(show, t);
+  const shown = fromWorld ? { shown: 0, size: 0, heat: 0 } : holeAt(show, t);
+  // The world, as the game's field draws it from Planet on: about a fifth of the screen across.
+  const worldRadius = Math.min(w, h) * 0.11;
+  if (world) {
+    world.mesh.position.set(cx, cy);
+    world.mesh.scale.set(worldRadius);
+    world.uniforms.uTime = reducedMotion ? 0 : performance.now() / 1000;
+    world.uniforms.uEdge = Math.min(0.5, 1.5 / Math.max(2, worldRadius));
+  }
   standIn.clear();
   if (shown.shown > 0 && shown.size > 0) {
     const r = radius * shown.size;
@@ -223,13 +272,23 @@ function draw(): void {
   const clearTop = line ? caption.getBoundingClientRect().bottom + 6 : 26;
 
   const before = performance.now();
-  future.frame({ t, centreX: cx, centreY: cy, width: w, height: h, holeRadius: radius, reducedMotion, clearTop });
+  future.frame({
+    t,
+    centreX: cx,
+    centreY: cy,
+    width: w,
+    height: h,
+    holeRadius: radius,
+    reducedMotion,
+    clearTop,
+    ...(world ? { world: { radius: worldRadius } } : {}),
+  });
   // What a frame of the view costs in script, averaged, for anyone measuring.
   const timing = window as unknown as { futureFrameMs?: number };
   timing.futureFrameMs = 0.9 * (timing.futureFrameMs ?? 0) + 0.1 * (performance.now() - before);
   const years = yearsAt(show, t);
   label.textContent = showLabel
-    ? `t ${t.toFixed(1)} s of ${show.duration.toFixed(0)}  ·  ${years === null ? 'now' : `${powerOfTen(years)} years (10^${years.toFixed(1)})`}  ·  ${sky.length} stars${hole ? ` · hole ${hole.suns.toExponential(1)} suns` : ' · no hole'}${reducedMotion ? ' · reduced motion' : ''}`
+    ? `t ${t.toFixed(1)} s of ${show.duration.toFixed(0)}  ·  ${years === null ? 'now' : `${powerOfTen(years)} years (10^${years.toFixed(1)})`}  ·  ${sky.length} stars${hole ? ` · hole ${hole.suns.toExponential(1)} suns` : ' · no hole'}${life ? ` · life round ${life.living.size + 1}, from the ${life.from}` : ''}${reducedMotion ? ' · reduced motion' : ''}`
     : '';
 }
 

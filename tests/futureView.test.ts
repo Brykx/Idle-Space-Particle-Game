@@ -1,7 +1,17 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DOMAdapter, Sprite, Texture } from 'pixi.js';
 import { createSky } from '../src/render/sky';
-import { createFutureView, skyPlace, skyReach, starLookAt, type FutureViewFrame } from '../src/render/futureView';
+import {
+  LIFE_GLOW,
+  backgroundAt,
+  createFutureView,
+  lifeGlowAt,
+  skyPlace,
+  skyReach,
+  starLookAt,
+  worldAt,
+  type FutureViewFrame,
+} from '../src/render/futureView';
 import { BACK, STARS_END, futureOf, type FutureShow, type FutureStar } from '../src/sim/future';
 import type { StarRecord } from '../src/sim/sky';
 
@@ -146,6 +156,106 @@ describe('the far future, drawn', () => {
     expect(points().length).toBeGreaterThanOrEqual(sky.length * 2);
     view.frame(frame(5, true));
     expect(points().length).toBeGreaterThanOrEqual(sky.length * 2);
+    view.destroy();
+  });
+});
+
+describe('the far future with life, drawn', () => {
+  beforeAll(() => {
+    DOMAdapter.set({ ...DOMAdapter.get(), createCanvas: () => ({ getContext: () => null }) as unknown as HTMLCanvasElement });
+  });
+
+  // Life began round the Sun (1) and reached the blue supergiant (3) and a red dwarf (5).
+  const living = futureOf(sky, { suns: 10, star: 3 }, { star: 1, living: new Set([3, 5]) });
+  const fromHole = futureOf(sky, { suns: 10, star: 3 }, { star: 1, living: new Set([3, 5]), from: 'hole' });
+  const home = living.stars.find((s) => s.home) as FutureStar;
+  const byId = (id: number) => living.stars.find((s) => s.id === id) as FutureStar;
+  const frame = (t: number, extra: Partial<FutureViewFrame> = {}): FutureViewFrame => ({
+    t,
+    centreX: 500,
+    centreY: 320,
+    width: 1000,
+    height: 640,
+    holeRadius: 30,
+    reducedMotion: false,
+    skyAngle: 1.2,
+    ...extra,
+  });
+  const sprites = (view: ReturnType<typeof createFutureView>) => view.view.children.flatMap((c) => c.children).filter((c): c is Sprite => c instanceof Sprite);
+
+  it('glows round a star with life while it burns, goes out with it, and comes back with it', () => {
+    expect(lifeGlowAt(byId(4), living, 5)).toBe(0);
+    const red = byId(5);
+    expect(lifeGlowAt(red, living, 5)).toBe(1);
+    expect(lifeGlowAt(red, living, red.end - 0.1)).toBe(1);
+    expect(lifeGlowAt(red, living, red.end + 1)).toBeLessThan(0.1);
+    // A supernova takes it at once.
+    const blue = byId(3);
+    expect(lifeGlowAt(blue, living, blue.end + 0.5)).toBeLessThan(0.02);
+    // In the Return, a breath after its glint, and then handed over with the rest.
+    expect(lifeGlowAt(red, living, red.back + 0.1)).toBe(0);
+    expect(lifeGlowAt(red, living, red.back + 1.5)).toBe(1);
+    expect(lifeGlowAt(red, living, living.times.back + BACK)).toBe(0);
+  });
+
+  it('darkens the world it is watched from when its star goes, and lets it go entirely with the protons', () => {
+    expect(worldAt(living, 5)).toMatchObject({ dark: 0, flush: 0 });
+    // A Sun swells first, and its world is lit by it, warm.
+    const swelling = worldAt(living, home.end - 1);
+    expect(swelling.dark).toBe(0);
+    expect(swelling.flush).toBeGreaterThan(0.5);
+    expect(red(swelling.flushColour)).toBeGreaterThan(blue(swelling.flushColour));
+    expect(worldAt(living, home.end + 2).dark).toBeGreaterThan(0.75);
+    expect(worldAt(living, home.end + 2).dark).toBeLessThan(0.9);
+    expect(worldAt(living, living.times.protons + 3).dark).toBe(1);
+    // And back with the present.
+    expect(worldAt(living, living.times.back + BACK).dark).toBe(0);
+    // Not from the hole, and not without life.
+    expect(worldAt(fromHole, home.end + 2)).toMatchObject({ dark: 0, flush: 0 });
+    expect(worldAt(show, 60)).toMatchObject({ dark: 0, flush: 0 });
+  });
+
+  it('matches the game\'s background where the world is, so a world gone leaves nothing', () => {
+    expect(backgroundAt(0)).toBe(0x070b1a);
+    expect(backgroundAt(0.64)).toBe(0x03040b);
+    expect(backgroundAt(1)).toBe(0x02030a);
+    expect(backgroundAt(2)).toBe(0x02030a);
+  });
+
+  it('draws a glow of life only round the stars with life, and the same view as ever without it', () => {
+    const plain = createFutureView({ dot: Texture.EMPTY, glow: Texture.EMPTY });
+    plain.setShow(show, sky.map((s) => ({ x: s.x, y: s.y, colour: 0xfff3c4 })));
+    const view = createFutureView({ dot: Texture.EMPTY, glow: Texture.EMPTY });
+    view.setShow(living, sky.map((s) => ({ x: s.x, y: s.y, colour: 0xfff3c4 })));
+    // One more sprite for each star with life round it: the Sun, the supergiant and the red dwarf.
+    expect(sprites(view).length - sprites(plain).length).toBe(3);
+    view.frame(frame(5));
+    plain.frame(frame(5));
+    const glowing = sprites(view).filter((s) => s.visible && s.tint === LIFE_GLOW);
+    expect(glowing).toHaveLength(3);
+    expect(sprites(plain).some((s) => s.tint === LIFE_GLOW)).toBe(false);
+    // Without a world in the middle nothing of the world's is drawn.
+    expect(view.view.children.filter((c) => c.visible).length).toBe(plain.view.children.filter((c) => c.visible).length);
+    plain.destroy();
+    view.destroy();
+  });
+
+  it('hides the stars behind the world in the middle, and puts the hole\'s last light far off', () => {
+    const view = createFutureView({ dot: Texture.EMPTY, glow: Texture.EMPTY });
+    view.setShow(living, sky.map((s) => ({ x: s.x, y: s.y, colour: 0xfff3c4 })));
+    const lit = () => sprites(view).filter((s) => s.visible).length;
+    view.frame(frame(5));
+    const all = lit();
+    // A world as big as the sky hides every one of them; a small one, none.
+    view.frame(frame(5, { world: { radius: 2000 } }));
+    expect(lit()).toBe(0);
+    view.frame(frame(5, { world: { radius: 1 } }));
+    expect(lit()).toBe(all);
+    // The hole's last light, at the flash: from the world, not in the middle.
+    view.frame(frame((living.hole?.to ?? 0) + 0.2, { world: { radius: 60 } }));
+    const flash = sprites(view).filter((s) => s.visible && s.parent?.blendMode === 'add' && s.parent?.children.length === 4);
+    expect(flash.length).toBeGreaterThan(0);
+    for (const s of flash) expect(Math.hypot(s.x - 500, s.y - 320)).toBeGreaterThan(60);
     view.destroy();
   });
 });
