@@ -59,6 +59,7 @@
     if (sheetOpen) sheetOpen = false;
     else if (view.futureOpen) game.backToNow();
     else if (view.galaxyOpen) game.toggleGalaxy();
+    else if (view.worldVisit) game.toggleWorld();
     else if (view.systemOpen) game.toggleSystem();
   }
 

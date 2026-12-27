@@ -605,6 +605,10 @@ export interface View {
   richStar: string;
   /** Life's ladder, from First Life to the edge. Empty until there is life. */
   lifeLadder: LifeRungView[];
+  /** During a run, the world can be visited, and the visit is under way; and the way back, in words. */
+  worldVisitAvailable: boolean;
+  worldVisit: boolean;
+  worldBack: string;
 
   /** Whether the star's planets can be visited: from First Light, while there is a star. */
   systemAvailable: boolean;
@@ -726,6 +730,9 @@ function emptyView(): View {
     richRun: false,
     richStar: '',
     lifeLadder: [],
+    worldVisitAvailable: false,
+    worldVisit: false,
+    worldBack: '',
     systemAvailable: false,
     systemOpen: false,
     autoBuyReserve: 0,
@@ -822,6 +829,8 @@ function createGame() {
    * starts where life is, and the away dialog says what changed while nobody was here.
    */
   let lifeRungSeen = -1;
+  /** During a run, a visit to the living world: a visit, not a place, so not saved. */
+  let worldVisit = false;
   /** The rich clouds on offer, kept until something they are worked out from changes. */
   let richCache: { key: string; views: RichOfferView[] } = { key: '', views: [] };
   /** Whether the view has stepped back past the sky to its galaxy. A visit, not a place: not saved. */
@@ -998,9 +1007,23 @@ function createGame() {
     return state.feeding ? 'neutron' : null;
   }
 
-  /** The living world, between stars, once life has begun on it. */
+  /** The living world, between stars once life has begun on it, or visited during a run. */
   function worldInMiddle(): boolean {
-    return state.life !== null && state.cloud === null && state.playTime >= releasingUntil;
+    return state.life !== null && (state.cloud === null || worldVisit) && state.playTime >= releasingUntil;
+  }
+
+  /** Visit the world during a run, or come back to the run. A moment in the run ends the visit. */
+  function showWorld(open: boolean): void {
+    const next = open && state.life !== null && state.cloud !== null && !pending && !collapsing && !firstLifeing;
+    if (next === worldVisit) return;
+    worldVisit = next;
+    if (worldVisit) {
+      systemOpen = false;
+      endFuture(true);
+    }
+    galaxyOpen = false;
+    refreshField();
+    refreshView();
   }
 
   /** The rich clouds on offer, each with its star's words. Computed once per choice, not per frame. */
@@ -1423,6 +1446,11 @@ function createGame() {
       turn(kind, from, to);
       return;
     }
+    // A moment in the run has the screen: a visit to the world ends for it.
+    if (worldVisit) {
+      worldVisit = false;
+      refreshField();
+    }
     const stage = stageAt(to);
     field?.promote({ kind, colour: ignition ? stage.look.core : stage.look.particle, to: stage.look.body });
     ambience?.hush(turnDelay(kind));
@@ -1478,6 +1506,7 @@ function createGame() {
       ambience?.cancelFirstLife();
     }
     lifeRungSeen = -1;
+    worldVisit = false;
     endFuture(true);
     galaxyOpen = false;
   }
@@ -1580,7 +1609,7 @@ function createGame() {
     const held = isHeld(state);
     const feeding = isFeeding(state);
     view.held = held;
-    view.subject = cloud ? 'star' : worldInMiddle() ? 'world' : (middle ?? 'none');
+    view.subject = worldInMiddle() ? 'world' : cloud ? 'star' : (middle ?? 'none');
     // Between stars is wherever a star can be chosen: with nothing under way, or with a neutron
     // star waiting at the limit, which can wait through one.
     view.choosing = cloud === null && (!feeding || held);
@@ -1666,16 +1695,21 @@ function createGame() {
 
     // --- the fork ------------------------------------------------------------------------
     const forkId = openFork(cloud, shownStage());
-    view.fork = forkId && cloud ? forkView(forkId, cloud) : worldInMiddle() ? lifeForkView() : null;
+    view.fork = worldInMiddle() ? lifeForkView() : forkId && cloud ? forkView(forkId, cloud) : null;
 
     // --- life --------------------------------------------------------------------------------
     view.life = lifeView();
     view.lifeLadder = lifeLadderViews();
     view.richRun = cloud?.rich === true;
+    if (worldVisit && (!state.life || !cloud)) worldVisit = false;
+    view.worldVisit = worldVisit;
+    view.worldVisitAvailable = worldVisit || (state.life !== null && cloud !== null && !pending && !collapsing && !firstLifeing);
+    const body = stageAt(shownStage());
+    view.worldBack = `Back to the ${body.spectral ? 'star' : body.name.toLowerCase()}`;
     view.richStar = cloud?.rich ? lowerFirst(LIGHT_WORDS[cloud.star as LightId]?.name ?? '') : '';
 
     // --- the system view ------------------------------------------------------------------
-    view.systemAvailable = currentPlanets() !== null;
+    view.systemAvailable = !worldVisit && currentPlanets() !== null;
     if (!view.systemAvailable) systemOpen = false;
     view.systemOpen = systemOpen;
 
@@ -2431,6 +2465,12 @@ function createGame() {
      * only place the remnant is drawn for now. The run has already ended underneath.
      */
     release(): void {
+      // Let go from a visit to the world: the star is put back in the middle first, while it is
+      // still there to draw, so what is seen leaving is the star.
+      if (worldVisit && state.cloud) {
+        worldVisit = false;
+        refreshField();
+      }
       const done = release(state, Date.now());
       if (!done) return;
       clearMoment();
@@ -2466,6 +2506,11 @@ function createGame() {
       save();
       refreshView();
       refreshField();
+    },
+
+    /** During a run, visit the living world, or come back to the run. */
+    toggleWorld(): void {
+      showWorld(!worldVisit);
     },
 
     /** Step back past the sky to see the galaxy round the hole, or come back in. */

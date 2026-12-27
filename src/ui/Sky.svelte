@@ -252,6 +252,11 @@
             {/each}
           </p>
         {/if}
+        {#if view.worldVisitAvailable}
+          <button class="arm visit" data-testid="world-visit" aria-pressed={view.worldVisit} onclick={() => game.toggleWorld()}
+            >{view.worldVisit ? view.worldBack : 'Visit it'}</button
+          >
+        {/if}
         {#if life.next}
           <div class="hairline" aria-hidden="true">
             <div class="drawn" style="width: {(life.fraction * 100).toFixed(2)}%"></div>

@@ -1256,6 +1256,37 @@ test.describe('life', () => {
     expect(errors, 'nothing thrown').toEqual([]);
   });
 
+  test('can be visited during a run, and left again', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    await seedSave(page, {
+      version: 7,
+      mass: '5e6',
+      totalMassEver: '5e6',
+      rebasedStage: 4,
+      stageSeen: 4,
+      playTime: 1_000_000,
+      runStartedAt: 999_000,
+      cloud: { seed: 9, name: 'Kestrel Reach', ceiling: 'yellowDwarf', pace: 1, trait: 'quiet', hue: 230 },
+      sky: [...SKY, WORLD_STAR],
+      hole: FINISHED_HOLE,
+      life: LIVING(100),
+    });
+    await page.goto('/');
+    const run = await page.locator('.stage-name').innerText();
+    await openSheet(page, 'Sky');
+    await page.getByTestId('world-visit').click();
+    await page.keyboard.press('Escape');
+    // A hundred hours in: Complex Cells.
+    await expect(page.locator('.stage-name')).toHaveText('Complex Cells');
+    const back = page.getByTestId('world-toggle');
+    await expect(back).toHaveText(`Back to the ${run.toLowerCase()}`);
+    await back.click();
+    await expect(page.locator('.stage-name')).toHaveText(run);
+    await expect(page.getByTestId('world-toggle')).toHaveCount(0);
+    expect(errors, 'nothing thrown').toEqual([]);
+  });
+
   test('offers where it began while it is beginning, already answered', async ({ page }) => {
     await seedSave(page, {
       version: 7,

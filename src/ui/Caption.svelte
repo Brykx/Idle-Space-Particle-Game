@@ -77,6 +77,15 @@
     </p>
   {/if}
 
+  <!-- Visiting the living world during a run: the way back to the run. -->
+  {#if view.worldVisit}
+    <p class="fork world">
+      <button class="fork-option" data-testid="world-toggle" aria-pressed="true" onclick={() => game.toggleWorld()}
+        >{view.worldBack}</button
+      >
+    </p>
+  {/if}
+
   <!-- From First Light on, the star's planets: the view steps back to see them, and in again. -->
   {#if view.systemAvailable}
     <p class="fork system">
@@ -91,6 +100,8 @@
 
   {#if view.moment === 'collapse'}
     <!-- Nothing to press while it falls. -->
+  {:else if view.worldVisit}
+    <!-- Visiting the world: the run's own offers wait until you are back. -->
   {:else if view.held}
     <button class="pill" data-testid="caption-fall" onclick={() => onopen('sky')}>Let it fall…</button>
   {:else if view.choosing}
