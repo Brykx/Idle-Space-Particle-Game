@@ -450,6 +450,13 @@ uniform float uLights;
 uniform float uLock;
 uniform float uSeason;
 uniform float uTurning;
+/**
+ * A sight on its surface: which (1 a bloom, 2 a milky sea, 3 an aurora, 4 lightning, 0 none),
+ * where in body space and how strong (xyz, w), and how long it has been going, in seconds.
+ */
+uniform vec4 uWonder;
+uniform float uWonderKind;
+uniform float uWonderAge;
 
 /** A sparse scatter of small soft points fixed to the surface, about \`size\` of a cell across. */
 float specks(vec3 b, float cells, float chance, float size) {
@@ -460,6 +467,20 @@ float specks(vec3 b, float cells, float chance, float size) {
   vec3 at = vec3(hash(id + vec3(3.1, 0.7, 5.3)), hash(id + vec3(1.9, 4.4, 0.2)), hash(id + vec3(6.6, 2.8, 3.9)));
   float r = length(fract(q) - (0.2 + 0.6 * at));
   return 1.0 - smoothstep(size * 0.35, size, r);
+}
+
+/**
+ * An aurora at body direction b: an oval of curtains round the pole, pushed out by a strong
+ * wind from the star until it comes over the night side's limb. Green low down, a little red
+ * above, and the curtains drift along the oval.
+ */
+vec3 auroraAt(vec3 b, vec3 pole, float age) {
+  float from = acos(clamp(dot(b, pole), -1.0, 1.0));
+  float wobble = 0.05 * noise(b * 3.0 + vec3(age * 0.015));
+  float ring = exp(-pow((from - 0.62 - wobble) / 0.055, 2.0));
+  float curtains = 0.30 + 0.70 * smoothstep(0.30, 0.80, noise(vec3(b.x * 14.0, b.y * 3.0, b.z * 14.0) + vec3(age * 0.04, 0.0, 0.0)));
+  vec3 colour = mix(vec3(0.30, 1.0, 0.55), vec3(0.85, 0.35, 0.45), smoothstep(0.58, 0.70, from - wobble) * 0.4);
+  return colour * ring * curtains;
 }
 
 vec4 shade(vec2 p, float d) {
@@ -484,9 +505,18 @@ vec4 shade(vec2 p, float d) {
   vec3 glow = sky * air * (0.10 + 0.95 * smoothstep(-0.28, 0.55, ndl));
 
   float cov = disc(d, 1.0);
+  mat3 M = toBodyAt(${glslFloat(SPIN.world[0])} * (1.0 - uHeld), ${glslFloat(SPIN.world[1])}, mix(uSeed, uTurn, uHeld));
+  // An aurora's curtains stand high above the ground, so where its oval comes over the limb
+  // they show against the dark beyond it, as they do from orbit.
+  if (uLife > 0.0 && uWonderKind > 2.5 && uWonderKind < 3.5 && d > 0.985 && t < 0.1) {
+    float over = (1.0 - smoothstep(-0.14, 0.05, ndl)) * exp(-t * 26.0);
+    vec3 above = auroraAt(M * n, uWonder.xyz, uWonderAge) * uWonder.w * over;
+    float a = air * 0.55 * (1.0 - cov);
+    // Light added outside the limb, where the glow is mostly see-through.
+    glow += above / max(a + cov, 0.04);
+  }
   if (cov <= 0.0) return vec4(glow, air * 0.55);
 
-  mat3 M = toBodyAt(${glslFloat(SPIN.world[0])} * (1.0 - uHeld), ${glslFloat(SPIN.world[1])}, mix(uSeed, uTurn, uHeld));
   vec3 b = M * n;
   float lat = abs(b.y);
   vec3 Lb = M * LIGHT;
@@ -515,7 +545,7 @@ vec4 shade(vec2 p, float d) {
   float inland = land - (0.485 + uSea);
   float river = 0.0;
   if (uLife > 0.0) {
-    cold = mix(lat, 1.0 - max(dot(b, Lb), 0.0), uLock);
+    cold = mix(lat, 0.8 * (1.0 - max(dot(b, Lb), 0.0)), uLock);
     // The freezes bring the ice down to the equator, and the seasons move it: further towards
     // the equator in a hemisphere's winter, back in its summer.
     // Which hemisphere: +1 the one whose pole is up the screen, eased across the equator.
@@ -553,6 +583,19 @@ vec4 shade(vec2 p, float d) {
   }
   vec3 ground = mix(mix(deepSea, shallow, shoal), mix(soil, stone, high), shelf);
 
+  // A plankton bloom: turquoise swirls on the open sea, drawn out by its eddies, as satellites
+  // see them every spring. It is the sea's colour, so it is lit like the sea.
+  if (uLife > 0.0 && uWonderKind > 0.5 && uWonderKind < 1.5) {
+    float from = acos(clamp(dot(b, uWonder.xyz), -1.0, 1.0));
+    float drift = uWonderAge * 0.004;
+    float eddy = fbm3(b * 4.5 + vec3(place * 3.1 + drift));
+    float swirl = noise(b * 15.0 + vec3(eddy * 3.4, drift, -eddy * 2.1));
+    float strands = smoothstep(0.42, 0.62, swirl) * (1.0 - smoothstep(0.70, 0.92, swirl));
+    float bloomed = (1.0 - smoothstep(0.16, 0.36 + 0.08 * eddy, from)) * (1.0 - shelf) * uWonder.w;
+    vec3 bloom = mix(vec3(0.16, 0.52, 0.56), vec3(0.50, 0.86, 0.80), strands);
+    ground = mix(ground, bloom, bloomed * (0.30 + 0.45 * strands));
+  }
+
   if (uLife > 0.0 && uCover > 0.0) {
     // Cover, from the coasts and up the rivers, further the longer there has been life on land,
     // and darker where it is wet. Never on the mountains, the deserts or the ice. On a desert
@@ -584,7 +627,11 @@ vec4 shade(vec2 p, float d) {
   // Ice where it is cold: at the poles, and anywhere high enough to be cold on its own.
   float freeze = smoothstep(0.0, 0.85, uIce) * uLife;
   float ice = clamp(smoothstep(iceLine, iceLine + 0.26, cold) + high * 0.30 + snow, 0.0, 1.0);
-  ground = mix(ground, vec3(0.90, 0.94, 1.0), ice * mix(0.8, 0.94, freeze) * (1.0 - 0.75 * uArid * (1.0 - freeze)));
+  // Frozen over, it is not one white: sea ice is bluer and cracked, snow on the land greyer
+  // where the rock shows through.
+  vec3 white = vec3(0.90, 0.94, 1.0);
+  white = mix(white, mix(vec3(0.80, 0.87, 0.96), vec3(0.84, 0.84, 0.86), shelf), freeze * smoothstep(0.35, 0.75, noise(b * 9.0 + vec3(place * 1.9))) * 0.8);
+  ground = mix(ground, white, ice * mix(0.8, 0.94, freeze) * (1.0 - 0.75 * uArid * (1.0 - freeze)));
 
   // Relief: land rising towards the light catches it, and land falling away is in its own
   // shade. Strongest near the terminator, where the light comes in low, which is where you see
@@ -638,6 +685,28 @@ vec4 shade(vec2 p, float d) {
       vec3 own = vec3(1.0, 0.42, 0.10) * fire * uFire * 0.9 * (1.0 - uLights * 0.6)
         + vec3(1.0, 0.80, 0.48) * (towns * 1.7 + sprawl * 0.28) * uLights;
       col += own * dark * (1.0 - cloud * 0.7);
+    }
+
+    // The sights that are light of their own, on the night side.
+    if (uWonderKind > 1.5) {
+      float from = acos(clamp(dot(b, uWonder.xyz), -1.0, 1.0));
+      if (uWonderKind < 2.5) {
+        // A milky sea: the water itself glowing, softly and evenly, for mile after mile, in
+        // long streaks where the currents have drawn it out.
+        float edge = 0.30 + 0.10 * fbm3(b * 3.0 + vec3(place * 1.7));
+        float streaks = 0.65 + 0.35 * noise(vec3(b.x * 26.0, b.y * 7.0, b.z * 26.0) + vec3(place));
+        float glowing = (1.0 - smoothstep(edge * 0.45, edge, from)) * (1.0 - shelf) * streaks;
+        col += vec3(0.45, 0.80, 1.0) * glowing * uWonder.w * dark * (1.0 - cloud * 0.6) * 0.30;
+      } else if (uWonderKind < 3.5) {
+        col += auroraAt(b, uWonder.xyz, uWonderAge) * uWonder.w * (dark * 0.9 + 0.04) * 0.9;
+      } else {
+        // Lightning: a stroke lighting the cloud round it from inside, and the storm round it a
+        // little.
+        float r = 0.07;
+        float stroke = (exp(-from * from / (r * r)) + 0.2 * exp(-from * from / (r * r * 9.0)))
+          * (0.55 + 0.45 * noise(b * 40.0 + uWonder.xyz * 17.0));
+        col += vec3(0.80, 0.86, 1.0) * uWonder.w * stroke * (0.45 + 0.55 * cloud) * dark * 1.5;
+      }
     }
   }
 

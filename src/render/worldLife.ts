@@ -51,6 +51,10 @@ export interface WorldLifeState {
   glintColour: number;
   /** Where life began, in body space. */
   site: Vec3;
+  /** How fast the ground is turning now, in radians a second of real time. */
+  spin: number;
+  /** A sight on its surface, as the sights layer gives it (`worldSight`), or none. */
+  wonder?: Float32Array | null;
 }
 
 /** What the field knows, each frame. */
@@ -170,10 +174,12 @@ export function createWorldLife(): WorldLife {
         lastHeld = false;
         wasWorld = input.isWorld;
         const m = input.moment;
-        if (!m || !site) return { sun, land, held: 0, turn: 0, life: 0, look: LIFELESS, glints: clear(glints), glintColour: colour, site: [0, 0, 1] };
+        if (!m || !site) {
+          return { sun, land, held: 0, turn: 0, life: 0, look: LIFELESS, glints: clear(glints), glintColour: colour, site: [0, 0, 1], spin: TURN };
+        }
         // The moment, before the turn: its glints and its sheen where it chose, nothing else.
         const look: WorldLifeLook = { ...LIFELESS, glints: m.glints, glintFade: 1, sheen: m.sheen, sheenReach: FIRST_LIFE_REACH };
-        return { sun, land, held: 0, turn: 0, life: 1, look, glints: fill(glints, site, look), glintColour: colour, site: site.at };
+        return { sun, land, held: 0, turn: 0, life: 1, look, glints: fill(glints, site, look), glintColour: colour, site: site.at, spin: TURN };
       }
 
       // Life's own clock, smoothed between the game's updates and taken whole after a gap.
@@ -218,7 +224,8 @@ export function createWorldLife(): WorldLife {
         look.season = still.season;
         look.turning = still.turning;
       }
-      return { sun, land, held: 1, turn, life: 1, look, glints: fill(glints, where, look), glintColour: colour, site: where.at };
+      const spin = input.reducedMotion ? 0 : TURN * (1 - look.lock);
+      return { sun, land, held: 1, turn, life: 1, look, glints: fill(glints, where, look), glintColour: colour, site: where.at, spin };
     },
   };
 }

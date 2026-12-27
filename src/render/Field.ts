@@ -36,7 +36,7 @@ import { holeAt, skyDimAt, type FutureShow } from '../sim/future';
 import { DISC_EDGE } from './shading';
 import { createSystem } from './orbits';
 import { cameraAt } from './camera';
-import { createSights, type SightFrame } from './sights';
+import { STILL_SIGHTS, createSights, type SightFrame } from './sights';
 import { createSystemView } from './systemView';
 import type { Planet } from '../sim/planets';
 import { STAGES, type BodyKind, type GrainKind } from '../sim/stages';
@@ -1277,7 +1277,11 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       };
       const remnantState: Partial<BodyState> = { spin: rates.reducedMotion ? 0 : beamPhase, redden: m.redden };
       const shaped = (kind: BodyKind): Partial<BodyState> => ({
-        ...(kind === 'rock' ? { round: m.round, heat: m.heat } : kind === 'world' ? { heat: m.heat, life: lifeState } : {}),
+        ...(kind === 'rock'
+          ? { round: m.round, heat: m.heat }
+          : kind === 'world'
+            ? { heat: m.heat, life: { ...lifeState, wonder: sights.worldSight() } }
+            : {}),
         ...(kind === 'hole' ? holeState : kind === 'remnant' ? remnantState : {}),
         ...marked(kind),
       });
@@ -1446,6 +1450,12 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       body: shownBody,
       bodyTime: rates.reducedMotion ? 0 : time,
       gm: tuning.gravity,
+      // A world with life on it, for the sights of its own.
+      living:
+        shownBody === 'world' && lifeState.held > 0
+          ? { angle: lifeState.turn, spin: lifeState.spin, land: lifeState.land, sea: rates.sea }
+          : null,
+      still: rates.reducedMotion,
     };
     sights.frame(fieldDt, sightFrame);
     // A wanderer's own pull on the dust it passes through.
@@ -1668,8 +1678,9 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       if (kind === 'merger') return sky.merger(seed, seen);
       // Heard rather than seen, so it comes with reduced motion too, as only a sound.
       if (kind === 'heard') return sights.heard(sightFrame, seed, seen, rates.reducedMotion);
-      // The rest are motion, and reduced motion leaves them out.
-      if (rates.reducedMotion || !sightFrame) return false;
+      // The rest are motion, and reduced motion leaves them out, but for the few of a living
+      // world's own that hold still.
+      if ((rates.reducedMotion && !STILL_SIGHTS.has(kind)) || !sightFrame) return false;
       return sights.start(kind, sightFrame, seed, seen);
     },
 

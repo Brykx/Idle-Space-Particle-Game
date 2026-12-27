@@ -4,6 +4,7 @@ import { SPIN, WANDERER_FRAGMENT, viewToBody, type StruckKind } from './shading'
 import { RING_RADIUS } from './nebula';
 import { barker, barkerTime, hyperbolicAnomaly } from './paths';
 import type { BodyKind } from '../sim/stages';
+import { VIEW_LIGHT, WORLD_SEED, bodyToView, coastLevel, dot, landAt, viewToBodyAt, type Vec3 } from './lifeSites';
 
 /**
  * Rare sights, as the field draws them: a comet swinging round the body and away, a meteor
@@ -21,7 +22,22 @@ import type { BodyKind } from '../sim/stages';
  * down. One that never got that far was never seen.
  */
 
-export type FieldSight = 'comet' | 'meteors' | 'flare' | 'wanderer' | 'swallowed' | 'impact' | 'torn';
+export type FieldSight =
+  | 'comet'
+  | 'meteors'
+  | 'flare'
+  | 'wanderer'
+  | 'swallowed'
+  | 'impact'
+  | 'torn'
+  | 'bloom'
+  | 'milkySea'
+  | 'aurora'
+  | 'lightning'
+  | 'launch';
+
+/** The living world's own sights that hold still, which reduced motion keeps. */
+export const STILL_SIGHTS: ReadonlySet<FieldSight> = new Set(['bloom', 'milkySea', 'aurora']);
 
 export interface SightTextures {
   /** A point with soft wings, 256 pixels across. */
@@ -63,6 +79,13 @@ export interface SightFrame {
   bodyTime: number;
   /** The field's gravity, GM in px³/s², which a wanderer's own pull is a small part of. */
   gm: number;
+  /**
+   * A world with life on it, when that is the body: which way its ground has turned, how fast
+   * it is turning, in radians a second, and its coasts (`landFor` and its sea level).
+   */
+  living: { angle: number; spin: number; land: number; sea: number } | null;
+  /** Reduced motion: a sight that holds still is drawn still. */
+  still: boolean;
 }
 
 /** A passing mass for the field's particles to feel, in plane pixels from the centre. */
@@ -99,6 +122,12 @@ export interface SightsLayer {
   scarsOn(body: BodyKind): Float32Array | null;
   /** Light the body gives off besides its own: a star flaring as it swallows a planet. */
   glow(): number;
+  /**
+   * What is happening on the surface of a living world, as its shader reads it: which (1 a
+   * bloom, 2 a milky sea, 3 an aurora, 4 lightning), where in body space, how strong, and how
+   * many seconds it has been going. Null for nothing.
+   */
+  worldSight(): Float32Array | null;
   destroy(): void;
 }
 
@@ -412,7 +441,52 @@ interface Heard {
 const HEARD_CHIRP = 1.6;
 const HEARD_FRONTS = 7;
 
-type Sight = Comet | Stream | Flare | Wanderer | Impact | Torn;
+// --- the living world's own --------------------------------------------------------
+//
+// What satellites see on Earth, now and then. Each but the launch is drawn by the world's own
+// shader, on its surface, so it turns with the world: a bloom on the sea in daylight, a milky
+// sea and lightning on the night side, and an aurora round the pole tilted away, strong enough
+// that its oval comes over the night side's limb. The launch is a point of fire climbing off
+// the limb and turning over into orbit.
+
+/**
+ * How long each lasts, and how long it takes to come and to go. The world turns under the sea's
+ * own and the storm's, so they cross the night side in a quarter of a minute or so whatever
+ * their length: those are made to be at its middle halfway through.
+ */
+const WONDER_SECONDS = { bloom: 70, milkySea: 40, aurora: 56, lightning: 24 } as const;
+const WONDER_FADE = { bloom: [10, 12], milkySea: [5, 6], aurora: [8, 10], lightning: [2, 3] } as const;
+const WONDER_KIND = { bloom: 1, milkySea: 2, aurora: 3, lightning: 4 } as const;
+const LAUNCH_SECONDS = 8;
+const LAUNCH = 0xffe0b0;
+
+interface Wonder {
+  kind: keyof typeof WONDER_SECONDS;
+  t: number;
+  duration: number;
+  /** Where it is, in body space. */
+  dir: Vec3;
+  /** Lightning: the stroke now, where and how strong, when it struck, and when the next one will. */
+  strokeDir: Vec3;
+  strokePower: number;
+  strokeAt: number;
+  nextStroke: number;
+  strokes: number;
+  seen: boolean;
+  onSeen: () => void;
+}
+
+interface Launch {
+  kind: 'launch';
+  t: number;
+  /** Where on the limb it rises from, as an angle on screen, and which way it turns over. */
+  angle: number;
+  sense: number;
+  seen: boolean;
+  onSeen: () => void;
+}
+
+type Sight = Comet | Stream | Flare | Wanderer | Impact | Torn | Wonder | Launch;
 
 const STREAKS = 16;
 
@@ -426,6 +500,10 @@ function normalise(x: number, y: number, z: number): [number, number, number] {
   const l = Math.hypot(x, y, z) || 1;
   return [x / l, y / l, z / l];
 }
+
+const norm3 = (v: Vec3): Vec3 => normalise(v[0], v[1], v[2]);
+const cross3 = (a: Vec3, b: Vec3): Vec3 =>
+  norm3([a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]);
 
 export function createSights(textures: SightTextures, options: { shaders: boolean }): SightsLayer {
   const back = new Container();
@@ -495,6 +573,13 @@ export function createSights(textures: SightTextures, options: { shaders: boolea
   back.addChild(tornStar, ...tornDebris);
   front.addChild(tornFlash, ripple);
 
+  // A launch: its fire, and the short trail behind it.
+  const launchHead = sprite(textures.glare);
+  const launchTrail = sprite(textures.streak, 0, 0.5);
+  front.addChild(launchTrail, launchHead);
+  /** What the world's shader reads for the sight on its surface. */
+  const wonderBuffer = new Float32Array(6);
+
   let sight: Sight | null = null;
   /** The running sight's own random draws, for what it decides as it goes. */
   let sightRandom: () => number = Math.random;
@@ -530,8 +615,125 @@ export function createSights(textures: SightTextures, options: { shaders: boolea
     tornStar.visible = false;
     for (const d of tornDebris) d.visible = false;
     tornFlash.visible = false;
+    launchHead.visible = false;
+    launchTrail.visible = false;
     wake = null;
     glow = 0;
+  }
+
+  function startWonder(kind: Wonder['kind'], f: SightFrame, next: () => number, onSeen: () => void): Wonder | null {
+    const living = f.living;
+    if (!living || f.body !== 'world') return null;
+    const duration = WONDER_SECONDS[kind];
+    let dir: Vec3 | null = kind === 'aurora' ? [0, 1, 0] : null;
+    // Somewhere on the face that will be in view at its middle: in the light for a bloom, in
+    // the dark for the rest, and on the open sea for the sea's own.
+    const angle = living.angle + living.spin * Math.min(duration / 2, 30);
+    for (let i = 0; i < 32 && !dir; i++) {
+      const r = Math.sqrt(next()) * 0.42;
+      const a = next() * Math.PI * 2;
+      const x = (kind === 'bloom' ? -0.22 : 0.46) + Math.cos(a) * r;
+      const y = (kind === 'bloom' ? -0.06 : 0.40) + Math.sin(a) * r;
+      if (x * x + y * y > 0.8) continue;
+      const view: Vec3 = [x, y, Math.sqrt(1 - x * x - y * y)];
+      const lit = dot(view, VIEW_LIGHT);
+      // A bloom in the light; the rest in the dark, but not so far round that it is all limb.
+      if (kind === 'bloom' ? lit < 0.3 : lit > -0.08 || lit < -0.5 || view[2] < 0.42) continue;
+      const b = viewToBodyAt(view, angle);
+      if (kind !== 'lightning' && landAt(b, WORLD_SEED + living.land) > coastLevel(living.sea) - 0.05) continue;
+      dir = b;
+    }
+    if (!dir) return null;
+    return {
+      kind,
+      t: 0,
+      duration,
+      dir,
+      strokeDir: dir,
+      strokePower: 0,
+      strokeAt: -10,
+      nextStroke: 3 + next() * 2,
+      strokes: 0,
+      seen: false,
+      onSeen,
+    };
+  }
+
+  function frameWonder(w: Wonder, dt: number, f: SightFrame, next: () => number): boolean {
+    w.t += dt;
+    const living = f.living;
+    if (w.t >= w.duration || !living) return false;
+    const [rise, fall] = WONDER_FADE[w.kind];
+    const level = smoothstep(0, rise, w.t) * (1 - smoothstep(w.duration - fall, w.duration, w.t)) * f.presence;
+    let at = w.dir;
+    let power = level;
+    if (w.kind === 'lightning') {
+      // A storm's strokes come every second or two, now and then two close together, each a
+      // soft brightening of the cloud round it that dies away in half a second.
+      if (w.t >= w.nextStroke && level > 0.2) {
+        const spread = 0.11;
+        const up: Vec3 = Math.abs(w.dir[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+        const t1 = cross3(w.dir, up);
+        const t2 = cross3(w.dir, t1);
+        const u = (next() - 0.5) * 2 * spread;
+        const v = (next() - 0.5) * 2 * spread;
+        w.strokeDir = norm3([w.dir[0] + t1[0] * u + t2[0] * v, w.dir[1] + t1[1] * u + t2[1] * v, w.dir[2] + t1[2] * u + t2[2] * v]);
+        w.strokeAt = w.t;
+        w.strokePower = 0.55 + next() * 0.45;
+        w.strokes += 1;
+        w.nextStroke = w.t + (next() < 0.3 ? 0.18 + next() * 0.15 : 0.8 + next() * 2.0);
+      }
+      const since = w.t - w.strokeAt;
+      at = w.strokeDir;
+      power = level * w.strokePower * Math.min(1, since / 0.05) * Math.exp(-since / 0.22);
+    }
+    wonderBuffer[0] = WONDER_KIND[w.kind];
+    wonderBuffer[1] = at[0];
+    wonderBuffer[2] = at[1];
+    wonderBuffer[3] = at[2];
+    wonderBuffer[4] = power;
+    wonderBuffer[5] = f.still ? 0 : w.t;
+    const inView = w.kind === 'aurora' || bodyToView(w.dir, living.angle)[2] > 0.15;
+    if (!w.seen && inView && level > 0.6 && (w.kind !== 'lightning' || w.strokes >= 3)) {
+      w.seen = true;
+      w.onSeen();
+    }
+    return true;
+  }
+
+  function frameLaunch(l: Launch, dt: number, f: SightFrame): boolean {
+    l.t += dt;
+    if (l.t >= LAUNCH_SECONDS || !f.living) return false;
+    const u = l.t / LAUNCH_SECONDS;
+    // Straight up off the limb at first, then turning over towards going round: a gravity turn.
+    const at = (v: number): { x: number; y: number } => {
+      const r = f.radius * (1 + 0.5 * (1 - Math.pow(1 - v, 2)));
+      const a = l.angle + l.sense * 0.55 * v * v;
+      return { x: f.centreX + Math.cos(a) * r, y: f.centreY + Math.sin(a) * r };
+    };
+    const p = at(u);
+    // Its trail is the exhaust of the last second or so, lit by its own fire, thinning out.
+    const q = at(Math.max(0, u - 0.16));
+    const level = smoothstep(0, 0.05, u) * (1 - smoothstep(0.62, 1, u)) * (1 - f.dim) * f.presence;
+    launchHead.visible = level > 0.003;
+    launchHead.position.set(p.x, p.y);
+    launchHead.scale.set(0.07 + 0.05 * (1 - u));
+    launchHead.tint = LAUNCH;
+    launchHead.alpha = level;
+    const dx = p.x - q.x;
+    const dy = p.y - q.y;
+    const length = Math.hypot(dx, dy);
+    launchTrail.visible = level > 0.003 && length > 0.5;
+    launchTrail.position.set(p.x, p.y);
+    launchTrail.rotation = Math.atan2(-dy, -dx);
+    launchTrail.scale.set((length * 1.2 + 3) / 256, 0.5);
+    launchTrail.tint = LAUNCH;
+    launchTrail.alpha = level * 0.8;
+    if (!l.seen && u > 0.2) {
+      l.seen = true;
+      l.onSeen();
+    }
+    return true;
   }
 
   function startTorn(f: SightFrame, next: () => number, onSeen: () => void): Torn | null {
@@ -1238,7 +1440,12 @@ export function createSights(textures: SightTextures, options: { shaders: boolea
       else if (kind === 'wanderer' || kind === 'swallowed') sight = startWanderer(f, next, kind === 'swallowed', onSeen);
       else if (kind === 'impact') sight = startImpact(f, next, onSeen);
       else if (kind === 'torn') sight = startTorn(f, next, onSeen);
-      else {
+      else if (kind === 'bloom' || kind === 'milkySea' || kind === 'aurora' || kind === 'lightning') sight = startWonder(kind, f, next, onSeen);
+      else if (kind === 'launch') {
+        sight = f.living && f.body === 'world'
+          ? { kind: 'launch', t: 0, angle: -0.4 + next() * 2.4, sense: next() < 0.5 ? -1 : 1, seen: false, onSeen }
+          : null;
+      } else {
         sight = {
           kind: 'flare',
           t: 0,
@@ -1292,6 +1499,15 @@ export function createSights(textures: SightTextures, options: { shaders: boolea
         case 'torn':
           going = frameTorn(sight, dt, f);
           break;
+        case 'bloom':
+        case 'milkySea':
+        case 'aurora':
+        case 'lightning':
+          going = frameWonder(sight, dt, f, sightRandom);
+          break;
+        case 'launch':
+          going = frameLaunch(sight, dt, f);
+          break;
       }
       // A flare needs its star: if the star goes, so does the flare.
       if (!going || (sight.kind === 'flare' && !f.star)) {
@@ -1318,6 +1534,12 @@ export function createSights(textures: SightTextures, options: { shaders: boolea
 
     glow(): number {
       return glow;
+    },
+
+    worldSight(): Float32Array | null {
+      return sight && (sight.kind === 'bloom' || sight.kind === 'milkySea' || sight.kind === 'aurora' || sight.kind === 'lightning')
+        ? wonderBuffer
+        : null;
     },
 
     heard(f: SightFrame | null, seed: number, onSeen: () => void, reducedMotion: boolean): boolean {

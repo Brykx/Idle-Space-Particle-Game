@@ -5,7 +5,8 @@ import { capOf, firstCloud } from '../src/sim/clouds';
 import { release } from '../src/sim/sky';
 import { deserialize, serialize } from '../src/sim/save';
 import { stageAt, stageIndexById } from '../src/sim/stages';
-import { SIGHTS, SIGHT_GAP, SIGHT_LIST, chanceIn, possibleSights, recordSight } from '../src/sim/sights';
+import { SIGHTS, SIGHT_GAP, SIGHT_LIST, chanceIn, isListed, possibleSights, recordSight } from '../src/sim/sights';
+import { rungStart } from '../src/sim/life';
 
 /**
  * Rare sights are cosmetic and only for someone watching, so the rules worth holding are the
@@ -102,7 +103,12 @@ describe('how rare', () => {
       if (def.tier === 'rarest') expect(def.every).toBeGreaterThanOrEqual(8 * 3600);
       else expect(def.every).toBeLessThanOrEqual(3600);
     }
-    expect(SIGHT_LIST.filter((def) => def.tier === 'rarest').map((def) => def.kind).sort()).toEqual(['heard', 'merger', 'swallowed']);
+    expect(SIGHT_LIST.filter((def) => def.tier === 'rarest').map((def) => def.kind).sort()).toEqual([
+      'heard',
+      'merger',
+      'milkySea',
+      'swallowed',
+    ]);
   });
 
   it('has no memory: the chance in a step depends only on the step', () => {
@@ -137,7 +143,7 @@ describe('what was seen is remembered', () => {
       meteors: { count: 3, first: NOW, last: NOW - 10 },
       comet: { count: 0, first: NOW, last: NOW },
       flare: { count: 'many', first: NOW },
-      aurora: { count: 1, first: NOW, last: NOW },
+      unicorn: { count: 1, first: NOW, last: NOW },
     };
     expect(deserialize(blob).sights).toEqual({ meteors: { count: 3, first: NOW, last: NOW } });
     blob.sights = 'lots';
@@ -153,5 +159,78 @@ describe('what was seen is remembered', () => {
     expect(release(s, NOW)).not.toBeNull();
     expect(s.cloud).toBeNull();
     expect(s.sights).toEqual({ comet: { count: 1, first: NOW, last: NOW } });
+  });
+});
+
+describe('at a living world', () => {
+  const LIFE_KINDS = ['aurora', 'bloom', 'launch', 'lightning', 'milkySea'];
+  const world = (ladder: number, world: 'ocean' | 'desert' = 'ocean') => ({ life: { ladder, world } });
+
+  /** Between stars, with life on its world this far up its ladder. */
+  function alive(rung: number): GameState {
+    const s = at(null);
+    s.playTime = 1e7;
+    s.life = { star: 1, world: 'ocean', light: 2, seed: 7, origin: 'vents', leaves: 'green', beganAt: s.playTime - rungStart(rung) - 60, bornAt: NOW };
+    return s;
+  }
+
+  it('has a comet, a stream or a wanderer pass, and nothing strike it', () => {
+    const possible = possibleSights(at(null), false, world(0));
+    for (const kind of ['comet', 'meteors', 'wanderer', 'nova', 'merger', 'aurora', 'lightning']) expect(possible).toContain(kind);
+    expect(possible).not.toContain('impact');
+    expect(possible).not.toContain('flare');
+    expect(possible).not.toContain('torn');
+  });
+
+  it('brings each of its own from its rung', () => {
+    expect(possibleSights(at(null), false, world(1.9))).not.toContain('bloom');
+    expect(possibleSights(at(null), false, world(2))).toContain('bloom');
+    expect(possibleSights(at(null), false, world(3.9))).not.toContain('milkySea');
+    expect(possibleSights(at(null), false, world(4))).toContain('milkySea');
+    expect(possibleSights(at(null), false, world(9.5))).not.toContain('launch');
+    expect(possibleSights(at(null), false, world(9.8))).toContain('launch');
+    expect(possibleSights(at(null), false, world(12, 'desert'))).toContain('launch');
+  });
+
+  it('keeps them to a living world', () => {
+    for (const stage of ['planet', 'yellowDwarf'])
+      for (const kind of LIFE_KINDS) expect(possibleSights(at(stage), false)).not.toContain(kind);
+    expect(possibleSights(at(null), false).filter((kind) => LIFE_KINDS.includes(kind))).toEqual([]);
+  });
+
+  it('knows its world is in the middle between stars, without being told', () => {
+    const possible = possibleSights(alive(10), false);
+    expect(possible).toContain('launch');
+    expect(possible).toContain('comet');
+    expect(possible).not.toContain('impact');
+    // And a visit is the game's to say: told there is no living world, there is none.
+    expect(possibleSights(alive(10), false, { life: null })).not.toContain('launch');
+  });
+
+  it('with reduced motion, keeps only what holds still: an aurora, a bloom, a milky sea', () => {
+    const possible = possibleSights(at(null), true, world(12));
+    for (const kind of ['aurora', 'bloom', 'milkySea']) expect(possible).toContain(kind);
+    for (const kind of ['lightning', 'launch', 'meteors', 'comet']) expect(possible).not.toContain(kind);
+  });
+
+  it('is busier than a run, but never a light show', () => {
+    const possible = possibleSights(at(null), false, world(12));
+    const perSecond = SIGHT_LIST.filter((def) => possible.includes(def.kind)).reduce((sum, def) => sum + 1 / def.every, 0);
+    const minutes = (1 / perSecond + SIGHT_GAP) / 60;
+    expect(minutes).toBeGreaterThan(5);
+    expect(minutes).toBeLessThan(10);
+  });
+
+  it('names none of them in the Journal before there is life, unless one was seen', () => {
+    const none = at('planet');
+    const some = alive(3);
+    some.hole = none.hole;
+    for (const kind of LIFE_KINDS) {
+      expect(isListed(SIGHTS[kind as keyof typeof SIGHTS], none)).toBe(false);
+    }
+    expect(isListed(SIGHTS.comet, none)).toBe(true);
+    expect(isListed(SIGHTS.heard, none)).toBe(false);
+    recordSight(none, 'aurora', NOW);
+    expect(isListed(SIGHTS.aurora, none)).toBe(true);
   });
 });

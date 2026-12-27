@@ -134,6 +134,9 @@ function lifeUniforms(): Record<string, UniformSpec> {
     uLock: f(0),
     uSeason: f(0),
     uTurning: f(0),
+    uWonder: { value: new Float32Array([0, 0, 1, 0]), type: 'vec4<f32>' },
+    uWonderKind: f(0),
+    uWonderAge: f(0),
   };
 }
 
@@ -144,6 +147,7 @@ function writeLife(u: Record<string, unknown>, life: WorldLifeState | undefined)
     u.uHeld = 0;
     u.uTurn = 0;
     u.uLife = 0;
+    u.uWonderKind = 0;
     return;
   }
   const look = life.look;
@@ -177,6 +181,12 @@ function writeLife(u: Record<string, unknown>, life: WorldLifeState | undefined)
   u.uLock = look.lock;
   u.uSeason = look.season;
   u.uTurning = look.turning;
+  const wonder = life.wonder;
+  u.uWonderKind = wonder ? (wonder[0] as number) : 0;
+  if (wonder) {
+    (u.uWonder as Float32Array).set(wonder.subarray(1, 5));
+    u.uWonderAge = wonder[5] as number;
+  }
 }
 
 /** No impacts: every age negative. */

@@ -1,5 +1,6 @@
 import { createField, type FieldRates, type WorldLifeSpec } from '../src/render/Field';
 import { turnDelay, type MomentKind } from '../src/render/moment';
+import { YEAR } from '../src/render/lifeLook';
 import { IGNITION_STAGE, STAGES, stageAt, stageIndexById, type Stage } from '../src/sim/stages';
 import { planetsOf } from '../src/sim/planets';
 import { LAST_RUNG, LIFE_RUNGS, lifeAt, lightStage, rungIndexById, rungStart } from '../src/sim/life';
@@ -62,13 +63,16 @@ import { LAST_RUNG, LIFE_RUNGS, lifeAt, lightStage, rungIndexById, rungStart } f
  *                        under a red dwarf, 1 an orange dwarf, 2 a yellow one (the default);
  *                        &leaves=purple; &origin=pools (an ocean's default is the vents); &world=
  *                        desert; &seed= another world; &pace=3600 runs life's clock an hour a second;
- *                        &scale=1 to see it close
+ *                        &scale=1 to see it close; &year=0.5 half a calm year on, for the other season
  *   ?stage=planet&sun=0  a rich run's world and rocks, lit by the red dwarf forming beside it (or
  *                        1, 2); ?stage=asteroid&sun=1 for its rocks while they fall
  *   ?stage=planet&sun=2&promote=firstLife
  *                        First Life, after two seconds (&at= as above), turning at twenty-four into
  *                        the world at the bottom of its ladder; &origin=pools for the pools
  *   ?life=leaving        Leaving: glints in orbit, and its moons coming alight
+ *   ?life=eyes&sight=bloom
+ *                        the living world's own sights: bloom, milkySea, aurora, lightning, and from
+ *                        late in Minds, launch; &at= and &seed= as for the other sights
  *   ?stage=neutronStar&promote=blackHole
  *                        First Dark: the neutron star let fall, after two seconds (&at= as above),
  *                        turning at seventeen. With &reduced it is the game's two-second dissolve.
@@ -221,7 +225,8 @@ function runLife(from: number): void {
 }
 
 const lifeParam = params.get('life');
-if (lifeParam !== null) runLife(secondsAt(ladderOf(lifeParam)));
+// &year=0.5 moves life's clock on by half a calm year, to see the other season.
+if (lifeParam !== null) runLife(secondsAt(ladderOf(lifeParam)) + Number(params.get('year') ?? 0) * YEAR);
 else field.setRates(rates);
 
 if (params.get('promote') === 'firstLife') {
@@ -314,13 +319,31 @@ if (promoteTo) {
 }
 
 const sight = params.get('sight');
-const SIGHT_KINDS = ['comet', 'meteors', 'flare', 'nova', 'wanderer', 'impact', 'swallowed', 'merger', 'torn', 'heard'] as const;
+const SIGHT_KINDS = [
+  'comet',
+  'meteors',
+  'flare',
+  'nova',
+  'wanderer',
+  'impact',
+  'swallowed',
+  'merger',
+  'torn',
+  'heard',
+  'bloom',
+  'milkySea',
+  'aurora',
+  'lightning',
+  'launch',
+] as const;
 if (SIGHT_KINDS.some((kind) => kind === sight)) {
   setTimeout(() => {
     // For scripted screenshots: when the sight began, in page time.
     (window as unknown as { sightStart?: number }).sightStart = performance.now();
     const kind = sight as (typeof SIGHT_KINDS)[number];
-    if (!field.sight(kind, Number(params.get('seed') ?? 7))) label.textContent = `${label.textContent}  ·  no ${kind} here`;
+    const started = field.sight(kind, Number(params.get('seed') ?? 7));
+    (window as unknown as { sightStarted?: boolean }).sightStarted = started;
+    if (!started) label.textContent = `${label.textContent}  ·  no ${kind} here`;
   }, Number(params.get('at') ?? 2) * 1000);
 }
 
