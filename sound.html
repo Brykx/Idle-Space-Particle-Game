@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>The sound of Life</title>
+    <style>
+      html, body { margin: 0; background: #05070f; color: #c9d1ec; }
+      body { font: 13px/1.55 ui-sans-serif, system-ui, -apple-system, sans-serif; padding: 28px 32px 60px; }
+      header { max-width: 62rem; margin-bottom: 18px; }
+      .eyebrow { font-size: 0.64rem; letter-spacing: 0.18em; text-transform: uppercase; color: #6f7a99; }
+      h1 { font-size: 1.15rem; letter-spacing: 0.02em; color: #e8ecff; font-weight: 400; margin: 2px 0 6px; }
+      p { margin: 0 0 6px; color: #9aa6c8; max-width: 62rem; }
+      section { margin-top: 22px; }
+      h2 { font-size: 0.7rem; letter-spacing: 0.16em; text-transform: uppercase; color: #8590b3; font-weight: 500; margin: 0 0 4px; }
+      .card { margin: 0 0 18px; }
+      .card .head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 4px; }
+      .card .name { color: #e8ecff; font-size: 0.92rem; }
+      .card .what { color: #8590b3; font-size: 0.8rem; margin: 0 0 5px; max-width: 62rem; }
+      .card canvas { display: block; border-radius: 3px; }
+      .card .numbers { font: 11px ui-monospace, monospace; color: #6f7a99; margin-top: 3px; white-space: pre-wrap; }
+      button, select, input { font: inherit; }
+      button {
+        background: #111628; color: #dfe5fb; border: 1px solid #262e4a; border-radius: 4px; padding: 3px 10px; cursor: pointer;
+      }
+      button:hover { border-color: #3b4670; }
+      button:disabled { opacity: 0.45; cursor: default; }
+      .live { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin-top: 8px; }
+      .live label { color: #8590b3; display: flex; gap: 8px; align-items: center; }
+      .live output { font: 11px ui-monospace, monospace; color: #c9d1ec; min-width: 15rem; }
+      select { background: #111628; color: #dfe5fb; border: 1px solid #262e4a; border-radius: 4px; padding: 2px 6px; }
+      a { color: #9fb3ff; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="eyebrow">Gallery</div>
+      <h1>The sound of Life</h1>
+      <p>
+        Each stretch below is rendered offline by the game's own synthesiser, exactly as the browser test hears it, and drawn
+        as a spectrogram: time across, pitch up on a log scale, with every D♭ marked. The shaded stretches are the ones the
+        test measures. Play any of them, or listen live underneath.
+      </p>
+    </header>
+    <section id="live">
+      <h2>Live</h2>
+      <p>The game's ambience itself, driven by hand. The field's world turns once in about two minutes, and the chorus swells with it.</p>
+      <div class="live">
+        <button id="listen">Listen</button>
+        <label>Ladder <input id="ladder" type="range" min="0" max="12" step="0.05" value="0" /></label>
+        <label>World
+          <select id="world"><option value="ocean">an ocean world</option><option value="desert">a desert</option></select>
+        </label>
+        <label>Light
+          <select id="light">
+            <option value="2">a yellow dwarf</option>
+            <option value="1">an orange dwarf</option>
+            <option value="0">a red dwarf</option>
+          </select>
+        </label>
+        <label><input id="alive" type="checkbox" checked /> alive</label>
+        <button id="firstLife">First Life</button>
+        <button id="turn">The turn</button>
+        <button id="cancel">Cancel</button>
+        <output id="readout"></output>
+      </div>
+    </section>
+    <section id="renders">
+      <h2>Rendered</h2>
+    </section>
+    <script type="module" src="/tools/sound.ts"></script>
+  </body>
+</html>

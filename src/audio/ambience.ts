@@ -182,6 +182,11 @@ const ENVELOPE_RATE = 8000;
  */
 const WORLD_DAY = (2 * Math.PI) / 0.05;
 const DUSK_PAN = -0.35;
+/**
+ * The sea and the wind are low-passed here before anything else, so that nothing of them is
+ * left up where the insects sing: band-limited, as weather heard from far off is.
+ */
+const WORLD_NOISE_BELOW = 1100;
 
 /**
  * The world's water and wind: where each band is, how loud, and how it swells. Each swell is
@@ -209,7 +214,7 @@ export const SEA: Weather = {
   centre: 520,
   q: 0.5,
   rest: 0.6,
-  level: 0.4,
+  level: 0.45,
   swells: [
     { period: 10.3, depth: 0.25, brighten: 260, breaking: true },
     { period: 43, depth: 0.08, brighten: 0, breaking: false },
@@ -220,7 +225,7 @@ export const WIND: Weather = {
   centre: 400,
   q: 1.4,
   rest: 0.55,
-  level: 0.35,
+  level: 0.38,
   swells: [
     { period: 13.7, depth: 0.25, brighten: 170, breaking: false },
     { period: 37, depth: 0.15, brighten: 60, breaking: false },
@@ -654,15 +659,33 @@ function makeImpulse(ctx: BaseAudioContext, seconds: number, decay: number): Aud
 }
 
 /** Seeded white noise, for the breath. */
-function makeNoise(ctx: BaseAudioContext, seconds: number, seed: number, channels = 1): AudioBuffer {
+/**
+ * Uniform noise, `channels` of it, each unlike the others. With `below`, it is low-passed there
+ * too, twice, as it is made — which costs nothing while it plays — and round the loop, so the
+ * loop has no seam.
+ */
+function makeNoise(ctx: BaseAudioContext, seconds: number, seed: number, channels = 1, below = 0): AudioBuffer {
   const length = Math.max(1, Math.floor(ctx.sampleRate * seconds));
   const buffer = ctx.createBuffer(channels, length, ctx.sampleRate);
   let s = seed >>> 0;
+  const a = 1 - Math.exp((-2 * Math.PI * below) / ctx.sampleRate);
   for (let channel = 0; channel < channels; channel++) {
     const data = buffer.getChannelData(channel);
     for (let i = 0; i < length; i++) {
       s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
       data[i] = (s / 4294967296) * 2 - 1;
+    }
+    if (below <= 0) continue;
+    // The first time round only settles the filters, so they end where they begin.
+    let y1 = 0;
+    let y2 = 0;
+    for (let pass = 0; pass < 2; pass++) {
+      const raw = pass === 0 ? data : Float32Array.from(data);
+      for (let i = 0; i < length; i++) {
+        y1 += a * ((raw[i] ?? 0) - y1);
+        y2 += a * (y1 - y2);
+        if (pass === 1) data[i] = y2;
+      }
     }
   }
   return buffer;
@@ -1124,15 +1147,17 @@ export function buildVoice(ctx: BaseAudioContext, destination: AudioNode): Voice
       body.gain.setValueAtTime(0, retuned);
       rise(body.gain, 1, retuned, seconds);
     }
+    // Unheard, every level changes with the key, in the silence; heard, they move over it.
+    const change = (param: AudioParam, to: number) => {
+      hold(param, at);
+      if (unheard) param.setValueAtTime(to, retuned);
+      else param.setTargetAtTime(to, at, seconds / 4);
+    };
     for (const p of partials) {
-      hold(p.osc.frequency, at);
-      if (unheard) p.osc.frequency.setValueAtTime(root * ratioOf(p), retuned);
-      else p.osc.frequency.setTargetAtTime(root * ratioOf(p), at, seconds / 4);
-      hold(p.gain.gain, at);
-      p.gain.gain.setTargetAtTime(levelOf(p), at, unheard ? 0.05 : seconds / 4);
+      change(p.osc.frequency, root * ratioOf(p));
+      change(p.gain.gain, levelOf(p));
     }
-    hold(upper.gain, at);
-    upper.gain.setTargetAtTime(upperLevel(current), at, unheard ? 0.05 : seconds / 4);
+    change(upper.gain, upperLevel(current));
     hold(filter.frequency, at);
     filter.frequency.setTargetAtTime(cutoff(current), at, seconds / 3);
     hold(lfoDepth.gain, at);
@@ -1171,7 +1196,7 @@ export function buildVoice(ctx: BaseAudioContext, destination: AudioNode): Voice
     const shape = w.kind === 'ocean' ? SEA : WIND;
     // Two channels of it, unalike, so the sea and the wind are as wide as the sky: from one
     // source, through the same filters, for the cost of one.
-    worldNoise ??= makeNoise(ctx, 6.1, 0x3c6ef372, 2);
+    worldNoise ??= makeNoise(ctx, 6.1, 0x3c6ef372, 2, WORLD_NOISE_BELOW);
     const source = ctx.createBufferSource();
     source.buffer = worldNoise;
     source.loop = true;
