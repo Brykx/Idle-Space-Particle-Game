@@ -36,6 +36,7 @@ import {
   yearsAt,
   yearsInWords,
   type FutureEvent,
+  type FutureLife,
   type FutureShow,
   type FutureSound,
 } from '../src/sim/future';
@@ -464,5 +465,99 @@ describe('let time pass', () => {
     expect(yearsInWords(15)).toBe('a thousand trillion years');
     expect(powerOfTen(68.4)).toBe('10⁶⁸');
     expect(powerOfTen(40)).toBe('10⁴⁰');
+  });
+});
+
+describe('let time pass, with life', () => {
+  /** A sky with life in it: its world's star a Sun (id 1), and life reached out to some of the rest. */
+  const sky = career(30);
+  const hole = { suns: 4.3e6, star: 9 };
+  const without = futureOf(sky, hole);
+  const reached = (ids: number[], from?: FutureLife['from']): FutureLife => ({ star: 1, living: new Set(ids), ...(from ? { from } : {}) });
+  const captions = (show: FutureShow, eyebrow: string) => show.captions.filter((c) => c.eyebrow === eyebrow);
+
+  it('changes nothing without it: no flags, no part of its own, and every time the same', () => {
+    expect(without.life).toBeUndefined();
+    expect(futureOf(sky, hole, null)).toEqual(without);
+    expect(without.stars.some((s) => s.living || s.home)).toBe(false);
+    expect(ends(without).some((e) => e.living || e.home || e.lastLiving)).toBe(false);
+    expect(without.captions.some((c) => /life/i.test(c.body))).toBe(false);
+  });
+
+  it('keeps the show its length and pacing: only the words and the flags are new', () => {
+    const show = futureOf(sky, hole, reached([3, 6, 7, 14]));
+    expect(show.duration).toBe(without.duration);
+    expect(show.times).toEqual(without.times);
+    expect(show.events.map((e) => [e.kind, e.t])).toEqual(without.events.map((e) => [e.kind, e.t]));
+    expect(show.stars.map((s) => [s.end, s.back])).toEqual(without.stars.map((s) => [s.end, s.back]));
+  });
+
+  it('opens from its world in words of its own, and from the hole in the hole\'s', () => {
+    const fromWorld = futureOf(sky, hole, reached([3]));
+    expect(era(fromWorld, 'edge')).toMatchObject({ eyebrow: 'From its world', title: 'Time runs on' });
+    expect(era(fromWorld, 'edge')?.body).not.toMatch(/edge|slow|outside/i);
+    expect(fromWorld.life?.from).toBe('world');
+    const fromHole = futureOf(sky, hole, reached([3], 'hole'));
+    expect(era(fromHole, 'edge')).toEqual(era(without, 'edge'));
+    expect(fromHole.life?.from).toBe('hole');
+  });
+
+  it('marks the stars with life round them, the one it began round, and the last of them', () => {
+    const show = futureOf(sky, hole, reached([3, 6, 7, 999]));
+    expect(show.stars.filter((s) => s.living).map((s) => s.id).sort((a, b) => a - b)).toEqual([1, 3, 6, 7]);
+    expect(show.stars.filter((s) => s.home).map((s) => s.id)).toEqual([1]);
+    const living = ends(show).filter((e) => e.living);
+    const last = living[living.length - 1];
+    expect(ends(show).filter((e) => e.lastLiving)).toEqual([last]);
+    // Linnet, the red dwarf let go as soon as it lit, is the lightest star there is, and the last.
+    expect(last?.name).toBe('Linnet');
+    expect(show.life).toEqual({ from: 'world', home: ends(show).find((e) => e.home)?.t, last: last?.t });
+  });
+
+  it("says its world is dark when its star goes out, and that life had already left it", () => {
+    const show = futureOf(sky, hole, reached([3, 6, 7]));
+    const home = show.stars.find((s) => s.home);
+    const [line] = captions(show, 'Where life began');
+    expect(line?.title).toBe('Morning');
+    expect(line?.body).toBe('A yellow dwarf, made on 2 Nov 2026. It burned for about ten billion years. Its world is dark. Life had already left.');
+    // Said as it goes, or as soon after as the line before it has been read.
+    expect(line?.from).toBeGreaterThanOrEqual(home?.end ?? 0);
+    expect(line?.from).toBeLessThan((home?.end ?? 0) + 3.6);
+    expect(captionAt(show, (line?.from ?? 0) + 1)?.title).toBe('Morning');
+  });
+
+  it('says when the last star with life round it goes out, as the last of your stars when it is', () => {
+    // Linnet is the last of your stars: life's line joins its caption, and there is no other.
+    const last = futureOf(sky, hole, reached([3, 7]));
+    expect(captions(last, 'The last star with life')).toEqual([]);
+    expect(captions(last, 'The last of your stars')[0]?.body).toMatch(/^A red dwarf, made on 3 Nov 2026\. .* Life lasted as long as it did\.$/);
+
+    // Without Linnet, the last with life round it goes before the last of your stars, under its own line.
+    const show = futureOf(sky, hole, reached([3, 6]));
+    const star = show.stars.find((s) => s.id === 6);
+    const [line] = captions(show, 'The last star with life');
+    expect(line?.title).toBe(star?.name);
+    expect(line?.body).toMatch(/It burned for about .*\. Life lasted as long as it did\.$/);
+    expect(line?.from).toBeGreaterThanOrEqual(star?.end ?? 0);
+    expect(captions(show, 'The last of your stars')[0]?.body).not.toMatch(/life/i);
+  });
+
+  it('says nothing it does not know: life that never left its star, or a sky without its star', () => {
+    // Its star alone: dark, and no word of leaving.
+    const alone = futureOf(sky, hole, reached([]));
+    expect(captions(alone, 'Where life began')[0]?.body).toMatch(/Its world is dark\.$/);
+    expect(captions(alone, 'The last star with life')).toEqual([]);
+    // Its star the last of your stars, and the only one with life.
+    const solo = [star(1, 0, { name: 'Ember' }), star(2, 2), star(3, 4)];
+    const one = futureOf(solo, null, { star: 1, living: new Set() });
+    expect(captions(one, 'The last of your stars')[0]?.body).toMatch(/Life began round it\.$/);
+    expect(captions(one, 'Where life began')).toEqual([]);
+    // And with others alive before it: it lasted as long as it did.
+    const many = futureOf(solo, null, { star: 1, living: new Set([2, 3]) });
+    expect(captions(many, 'The last of your stars')[0]?.body).toMatch(/Life began round it, and lasted as long as it did\.$/);
+    // Its star not in the sky the show is made from: no line about it at all.
+    const missing = futureOf(sky.slice(1), hole, reached([3, 7]));
+    expect(missing.life?.home).toBeNull();
+    expect(captions(missing, 'Where life began')).toEqual([]);
   });
 });

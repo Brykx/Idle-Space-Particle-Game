@@ -215,6 +215,9 @@ export interface FutureStar {
   /** Show time at which it comes back, and its step in the Return: 0 for the first star you made. */
   back: number;
   step: number;
+  /** With life: whether there is life round it, and whether it is the star life began round. */
+  living?: true;
+  home?: true;
 }
 
 export type EraId = 'edge' | 'blue' | 'suns' | 'red' | 'dark' | 'protons' | 'lastLight' | 'now';
@@ -242,6 +245,10 @@ export type FutureEvent =
       how: StarEnd;
       /** The last of your stars to go out: As Promised is earned here. */
       last: boolean;
+      /** With life: there was life round it; it was the star life began round; it was the last with life round it. */
+      living?: true;
+      home?: true;
+      lastLiving?: true;
     }
   | FutureCue
   /** The hole's last instant: everything it had left, at once. */
@@ -296,12 +303,34 @@ export interface FutureShow {
     returnFrom: number;
     back: number;
   };
+  /** Life's part, with life: where it is watched from, and when its stars go out. */
+  life?: {
+    from: 'world' | 'hole';
+    /** Show time at which the star life began round goes out; null if it is not in the sky. */
+    home: number | null;
+    /** Show time at which the last star with life round it goes out. */
+    last: number | null;
+  };
 }
 
 /** What the show needs of the hole: its mass, and the star in your sky whose neutron star it was, if known. */
 export interface FutureHole {
   suns: number;
   star?: number;
+}
+
+/**
+ * Life, as the show needs it: the star it began round, the stars it has reached since, and
+ * where the show is watched from. Life lasts as long as the last of its stars does: the
+ * lightest red dwarf it reached, if it reached one, burns for trillions of years.
+ */
+export interface FutureLife {
+  /** The id of the star life began round: its world's. */
+  star: number;
+  /** The ids of your stars with life round them now (`isReached` in sim/spread.ts). Its own star always is. */
+  living: ReadonlySet<number>;
+  /** From its world, where the game offers it once there is life (the default), or from the hole. */
+  from?: 'world' | 'hole';
 }
 
 /** The voice of a star: its class, and where across the sky it stands, as render/sky.ts places it. */
@@ -367,7 +396,7 @@ function captionTrack(lines: Array<{ t: number; eyebrow: string; title: string; 
  * also its voice's place in `voices` and in `skyChord`. Without a hole the last of your stars
  * is the last light: there is no evaporation, and the dark follows the last of the eras.
  */
-export function futureOf(sky: readonly StarRecord[], hole: FutureHole | null): FutureShow {
+export function futureOf(sky: readonly StarRecord[], hole: FutureHole | null, life?: FutureLife | null): FutureShow {
   // --- the stars, heaviest first -----------------------------------------------------------
   const stars: FutureStar[] = sky.map((record, index) => {
     const classIndex = classOf(record);
@@ -397,6 +426,16 @@ export function futureOf(sky: readonly StarRecord[], hole: FutureHole | null): F
   );
   byEnd.forEach((star, i) => (star.end = ends[i] ?? timeOfDecade(star.years)));
   const lastStar = byEnd[byEnd.length - 1] ?? null;
+
+  // --- life: which stars have it round them, and the last of them to go out ------------------
+  if (life) {
+    for (const star of stars) {
+      if (star.id === life.star) star.home = true;
+      if (star.id === life.star || life.living.has(star.id)) star.living = true;
+    }
+  }
+  const homeStar = life ? (stars.find((star) => star.home) ?? null) : null;
+  const lastLiving = life ? ([...byEnd].reverse().find((star) => star.living) ?? null) : null;
 
   // --- the hole ----------------------------------------------------------------------------
   const holeYears = hole ? holeLifetimeOf(hole.suns) : null;
@@ -432,14 +471,25 @@ export function futureOf(sky: readonly StarRecord[], hole: FutureHole | null): F
   const redBurning = redDwarfs.filter((star) => star.end > redAt).length;
   const holeStar = hole?.star !== undefined ? sky.find((record) => record.id === hole.star) : undefined;
 
+  // From the world there is no edge to stand near, so nothing slows time: the show is simply
+  // watched faster and faster, and says so.
+  const fromWorld = life ? (life.from ?? 'world') === 'world' : false;
   const eras: Array<{ t: number; id: EraId; eyebrow: string; title: string; body: string }> = [
-    {
-      t: 0.5,
-      id: 'edge',
-      eyebrow: 'Close to the edge',
-      title: 'Time runs slow',
-      body: 'Near enough, a second of yours is a year outside, then a century.',
-    },
+    fromWorld
+      ? {
+          t: 0.5,
+          id: 'edge',
+          eyebrow: 'From its world',
+          title: 'Time runs on',
+          body: 'Faster and faster: a second of yours is a year, then a century.',
+        }
+      : {
+          t: 0.5,
+          id: 'edge',
+          eyebrow: 'Close to the edge',
+          title: 'Time runs slow',
+          body: 'Near enough, a second of yours is a year outside, then a century.',
+        },
     {
       // Each era is said a little before its round number, which is still "about" it: half an
       // order of magnitude early, so the words come before what they are about, not after.
@@ -527,6 +577,9 @@ export function futureOf(sky: readonly StarRecord[], hole: FutureHole | null): F
       made: star.made,
       how: star.how,
       last: star === lastStar,
+      ...(star.living ? { living: true as const } : {}),
+      ...(star.home ? { home: true as const } : {}),
+      ...(star === lastLiving ? { lastLiving: true as const } : {}),
     });
     events.push({ kind: 'sound', t: star.end, cue: 'voiceLeaves', index: star.index });
   }
@@ -548,7 +601,27 @@ export function futureOf(sky: readonly StarRecord[], hole: FutureHole | null): F
 
   // --- the caption -------------------------------------------------------------------------
   const lines = eras.map(({ t, eyebrow, title, body }) => ({ t, eyebrow, title, body }));
-  if (lastStar) lines.push({ t: lastStar.end, eyebrow: 'The last of your stars', title: lastStar.name, body: lineOf(lastStar) });
+  // Life's own lines, which join the last star's where they fall on it, as one caption.
+  const others = stars.some((star) => star.living && star !== homeStar);
+  const lifeLine = (star: FutureStar): string | null => {
+    if (star === homeStar) {
+      // Said under its own name, or as the last of your stars, when nothing outlives it.
+      if (star !== lastStar) return star === lastLiving ? 'Its world is dark.' : 'Its world is dark. Life had already left.';
+      return others ? 'Life began round it, and lasted as long as it did.' : 'Life began round it.';
+    }
+    return star === lastLiving ? 'Life lasted as long as it did.' : null;
+  };
+  const withLife = (star: FutureStar): string => {
+    const more = lifeLine(star);
+    return more ? `${lineOf(star)} ${more}` : lineOf(star);
+  };
+  if (lastStar) lines.push({ t: lastStar.end, eyebrow: 'The last of your stars', title: lastStar.name, body: withLife(lastStar) });
+  if (homeStar && homeStar !== lastStar) {
+    lines.push({ t: homeStar.end, eyebrow: 'Where life began', title: homeStar.name, body: withLife(homeStar) });
+  }
+  if (lastLiving && lastLiving !== lastStar && lastLiving !== homeStar) {
+    lines.push({ t: lastLiving.end, eyebrow: 'The last star with life', title: lastLiving.name, body: withLife(lastLiving) });
+  }
 
   return {
     duration,
@@ -568,6 +641,7 @@ export function futureOf(sky: readonly StarRecord[], hole: FutureHole | null): F
       returnFrom,
       back,
     },
+    ...(life ? { life: { from: fromWorld ? ('world' as const) : ('hole' as const), home: homeStar?.end ?? null, last: lastLiving?.end ?? null } } : {}),
   };
 }
 
