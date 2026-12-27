@@ -18,7 +18,7 @@ import { stageAt, stageIndexById } from '../src/sim/stages';
  *   &rung=leaving       where life is: a rung's id, its start (default: Leaving, its start)
  *   &leaving=0.5        or how far through Leaving, 0..1
  *   &hours=400          or hours since First Life
- *   &speed=4            hours of life a second, to watch it come alive (default 0: still)
+ *   &speed=2            hours of life a second, to watch it come alive (default 0: still)
  *   &at=1.5             seconds before it steps back to the system; &at=-1 to stay with the world
  *   &reduced            reduced motion
  *
