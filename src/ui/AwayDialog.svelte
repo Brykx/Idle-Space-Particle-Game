@@ -28,6 +28,9 @@
     {#if view.awayHole}
       <p class="gained num">{view.awayHole}</p>
       <p class="unit">fell into your black hole</p>
+    {:else if view.awayKinds}
+      <p class="gained num">{view.awayKinds}</p>
+      <p class="unit">on your world</p>
     {:else}
       <p class="gained num">+{view.awayGained}</p>
       <p class="unit">mass accreted</p>
@@ -35,6 +38,14 @@
 
     {#if view.awayStage}
       <p class="promoted">You are now a <strong>{view.awayStage}</strong>.</p>
+    {/if}
+
+    {#if view.awayLifeTo}
+      <p class="promoted">Life went from <strong>{view.awayLifeFrom}</strong> to <strong>{view.awayLifeTo}</strong>.</p>
+    {/if}
+
+    {#if view.awayWorld}
+      <p class="promoted">Your world is finished. Nothing more is falling on it.</p>
     {/if}
 
     <button autofocus onclick={() => element?.close()}>Continue</button>

@@ -58,7 +58,8 @@
         class="fork-option"
         data-testid="galaxy-toggle"
         aria-pressed={view.galaxyOpen}
-        onclick={() => game.toggleGalaxy()}>{view.galaxyOpen ? 'Back to the hole' : 'Its galaxy'}</button
+        onclick={() => game.toggleGalaxy()}
+        >{view.galaxyOpen ? (view.subject === 'world' ? 'Back to the world' : 'Back to the hole') : 'Its galaxy'}</button
       >
     </p>
   {/if}
@@ -72,6 +73,15 @@
         aria-pressed={view.futureOpen}
         onclick={() => (view.futureOpen ? game.backToNow() : game.letTimePass())}
         >{view.futureOpen ? 'Back to now' : 'Let time pass'}</button
+      >
+    </p>
+  {/if}
+
+  <!-- Visiting the living world during a run: the way back to the run. -->
+  {#if view.worldVisit}
+    <p class="fork world">
+      <button class="fork-option" data-testid="world-toggle" aria-pressed="true" onclick={() => game.toggleWorld()}
+        >{view.worldBack}</button
       >
     </p>
   {/if}
@@ -90,13 +100,15 @@
 
   {#if view.moment === 'collapse'}
     <!-- Nothing to press while it falls. -->
+  {:else if view.worldVisit}
+    <!-- Visiting the world: the run's own offers wait until you are back. -->
   {:else if view.held}
     <button class="pill" data-testid="caption-fall" onclick={() => onopen('sky')}>Let it fall…</button>
   {:else if view.choosing}
     <button class="pill" data-testid="caption-choose" onclick={() => onopen('sky')}
-      >{view.feedingOffers.length > 0 ? 'Choose what comes next' : 'Choose a cloud'}</button
+      >{view.feedingOffers.length > 0 || view.richOffers.length > 0 ? 'Choose what comes next' : 'Choose a cloud'}</button
     >
-  {:else if view.complete}
+  {:else if view.complete && !view.richRun}
     <button class="pill" data-testid="caption-release" onclick={() => onopen('sky')}>Let it go…</button>
   {:else if view.beginnable}
     {@const current = view.beginnable}
