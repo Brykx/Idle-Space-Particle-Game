@@ -710,14 +710,16 @@ export function createFutureView(textures: { dot: Texture; glow: Texture }): Fut
         buildShade(f, worldRadius);
       }
       if (world && flush.visible) {
+        // A little over all of it, and most on the side its star is on: the field lights its
+        // bodies from the upper left.
         flush.position.set(cx, cy);
         flush.tint = world.flushColour;
-        flush.alpha = 0.34 * world.flush;
+        flush.alpha = 0.12 * world.flush;
         flush.scale.set((worldRadius * 0.995) / 256);
-        flushAir.position.set(cx, cy);
+        flushAir.position.set(cx - worldRadius * 0.34, cy - worldRadius * 0.38);
         flushAir.tint = world.flushColour;
-        flushAir.alpha = 0.22 * world.flush;
-        flushAir.scale.set((worldRadius * 3.2) / glowWidth());
+        flushAir.alpha = 0.5 * world.flush;
+        flushAir.scale.set((worldRadius * 2.5) / glowWidth());
       }
 
       // --- the hole: hotter and smaller as it evaporates, then everything it had left at once.
@@ -779,8 +781,12 @@ export function createFutureView(textures: { dot: Texture; glow: Texture }): Fut
       veil.width = f.width;
       veil.height = f.height;
       // The world's shade is over the veil, which would leave a patch of the background lit in
-      // the dark: it gives way to the veil as the veil comes, and is under it in effect.
-      if (world && shade.visible) shade.alpha = world.dark * (1 - veil.alpha);
+      // the dark: it darkens with the veil as the veil comes, which is exactly as if it were
+      // under it, and goes on hiding the world as it does.
+      if (world && shade.visible) {
+        shade.alpha = world.dark;
+        shade.tint = mixColour(0x000000, 0xffffff, 1 - veil.alpha);
+      }
 
       placeLabels(f, base, reach);
     },
