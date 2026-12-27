@@ -28,7 +28,7 @@ import { FULL_LENS, Moment, QUIET, signatureFor, WEAK_LENS, type MomentKind } fr
 import { createLens } from './lens';
 import { createJets } from './jets';
 import { createFutureView, type FutureViewStar } from './futureView';
-import { createGalaxyView, skyAlphaAt, stepGalaxyLevel, type GalaxyStar } from './galaxyView';
+import { createGalaxyView, skyAlphaAt, stepGalaxyLevel, type GalaxyLife, type GalaxyStar } from './galaxyView';
 import type { GalaxyShape } from '../sim/galaxy';
 import { holeAt, skyDimAt, type FutureShow } from '../sim/future';
 import { DISC_EDGE } from './shading';
@@ -185,9 +185,11 @@ export interface FieldHandle {
   futureAt(t: number): void;
   /**
    * Step back past the sky to see it as a galaxy round the hole, or come back in. Your stars are
-   * placed by `galaxyOf`, with their names and colours.
+   * placed by `galaxyOf`, with their names and colours. Once there is life, `life` is its spread
+   * now (`spreadNow` in sim/spread.ts) and each star carries when life reaches it; left out, the
+   * galaxy has no life in it.
    */
-  setGalaxy(open: boolean, stars: GalaxyStar[], shape?: GalaxyShape): void;
+  setGalaxy(open: boolean, stars: GalaxyStar[], shape?: GalaxyShape, life?: GalaxyLife | null): void;
   /** Whether this device draws the galaxy at all: it needs the shader bodies. */
   readonly hasGalaxy: boolean;
   /**
@@ -1351,6 +1353,14 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       m.bodyLevel;
     halo.tint = particleTint;
 
+    // Stepped back to the galaxy from a world, the world is one planet of one of the stars on its
+    // arms, far too small to see: it goes as the galaxy comes, and its star's mark says where it
+    // is. A hole stays, drawn in to the point at the galaxy's heart.
+    const fromWorld = shownBody === 'hole' ? 1 : 1 - galaxyIn;
+    if (bodies) bodies.view.alpha = fromWorld;
+    occluder.alpha *= fromWorld;
+    halo.alpha *= fromWorld;
+
     bend(m, radius, holePx, wallDt);
 
     // From the Quasar class on, while it is fed, the jets; at rest only their ghost.
@@ -1657,13 +1667,16 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       return sights.start(kind, sightFrame, seed, seen);
     },
 
-    setGalaxy(open: boolean, stars: GalaxyStar[], shape?: GalaxyShape): void {
+    setGalaxy(open: boolean, stars: GalaxyStar[], shape?: GalaxyShape, life?: GalaxyLife | null): void {
       galaxyOpen = open && galaxyView !== null;
-      const key = stars.map((star) => `${star.id}:${star.r.toFixed(4)}:${star.theta.toFixed(4)}`).join('|');
+      const key = stars
+        .map((star) => `${star.id}:${star.r.toFixed(4)}:${star.theta.toFixed(4)}:${star.reachedAt ?? ''}:${star.made ?? ''}`)
+        .join('|');
       if (galaxyView && key !== galaxyKey) {
         galaxyKey = key;
         galaxyView.setStars(stars, shape);
       }
+      galaxyView?.setLife(life ?? null);
     },
 
     hasGalaxy: galaxyView !== null,
