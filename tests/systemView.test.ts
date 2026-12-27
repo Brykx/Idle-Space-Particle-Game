@@ -2,7 +2,7 @@ import { Container, DOMAdapter, Graphics, Texture, type Mesh, type UniformGroup 
 import { quadMesh } from '../src/render/impostor';
 import { MOON_FRAGMENT, WANDERER_FRAGMENT } from '../src/render/shading';
 import { createSystemView, type SystemViewFrame, type SystemViewLayer } from '../src/render/systemView';
-import { planetsOf, type SystemSpec } from '../src/sim/planets';
+import { LEAVING_FROM, LEAVING_TO, alivenessAt, lifeBodiesOf, lifeSystemOf, planetsOf, type SystemSpec } from '../src/sim/planets';
 
 const SPEC: SystemSpec = { seed: 7, moons: 2, climbed: 2, world: 'ocean', giant: 'rings' };
 
@@ -85,6 +85,101 @@ describe('the system view', () => {
     view.setPlanets(planetsOf({ ...SPEC, seed: 8 }));
     view.frame(FRAME);
     expect(alphas(view)).toEqual(before.map(() => 1));
+    view.destroy();
+  });
+});
+
+/** Every overlay that brings a body alive, with how far its lights and its colour have come. */
+function alive(view: SystemViewLayer): { visible: boolean; lights: number; cover: number }[] {
+  const meshes: Mesh[] = [];
+  const walk = (node: Container): void => {
+    for (const child of node.children) {
+      const mesh = child as Mesh;
+      if (mesh.shader?.glProgram?.fragment?.includes('uniform float uLights;')) meshes.push(mesh);
+      else if (child instanceof Container) walk(child);
+    }
+  };
+  walk(view.back);
+  walk(view.front);
+  return meshes.map((mesh) => {
+    const u = (mesh.shader?.resources.bodyUniforms as UniformGroup).uniforms;
+    return { visible: mesh.visible, lights: u.uLights as number, cover: u.uCover as number };
+  });
+}
+
+describe("the world's own system", () => {
+  beforeAll(() => {
+    DOMAdapter.set({ ...DOMAdapter.get(), createCanvas: () => ({ getContext: () => null }) as unknown as HTMLCanvasElement });
+  });
+
+  const STAR = { stage: 'yellowDwarf', world: 'ocean', seed: 77 } as const;
+  const planets = lifeSystemOf(STAR);
+  const bodies = lifeBodiesOf(planets);
+  const life = (seconds: number) => ({ seconds, light: 2, leaves: 'green' as const });
+
+  it("is known as the world's own, draws its star, and says where the world is", () => {
+    const view = createSystemView({ dot: Texture.EMPTY });
+    view.setPlanets(planetsOf(SPEC));
+    view.frame(FRAME);
+    expect(view.home).toBe(false);
+    expect(view.homeOnScreen()).toBeNull();
+    const runNodes = view.back.children.length + view.front.children.length;
+
+    view.setPlanets(planets);
+    view.setLife(life(LEAVING_FROM));
+    view.frame(FRAME);
+    expect(view.home).toBe(true);
+    // One more thing in the layers than the planets: the star, which the field leaves to it.
+    expect(view.back.children.length + view.front.children.length).toBe(planets.length + 2);
+    expect(runNodes).toBe(planetsOf(SPEC).length + 1);
+    const world = view.homeOnScreen();
+    expect(world).not.toBeNull();
+    expect(Math.hypot((world?.x ?? 0) - FRAME.centreX, (world?.y ?? 0) - FRAME.centreY)).toBeGreaterThan(FRAME.starRadius);
+
+    // Back to a run's system, and the star is the field's again.
+    view.setPlanets(planetsOf(SPEC));
+    view.frame(FRAME);
+    expect(view.home).toBe(false);
+    view.destroy();
+  });
+
+  it('draws each body as alive as Leaving has made it, and nothing alive before it', () => {
+    const view = createSystemView({ dot: Texture.EMPTY });
+    view.setPlanets(planets);
+    // An overlay on every rock and world, and on each of the world's two moons; a giant's are its moons'.
+    const overlays = planets.filter((p) => p.kind === 'rock' || p.kind === 'world').length + 2;
+
+    view.setLife(life(LEAVING_FROM - 3600));
+    view.frame(FRAME);
+    const before = alive(view);
+    expect(before).toHaveLength(overlays);
+    // Only the world: its land covered and its own lights on, from before Leaving.
+    expect(before.filter((o) => o.visible && o.lights > 0)).toHaveLength(1);
+
+    for (const hours of [6, 20, 36, 47]) {
+      const seconds = LEAVING_FROM + hours * 3600;
+      view.setLife(life(seconds));
+      view.frame(FRAME);
+      const lit = alive(view).filter((o) => o.visible && o.lights > 0).length;
+      const expected = bodies.filter((b) => {
+        const p = planets[b.planet];
+        return alivenessAt(b, seconds).lights > 0 && (b.moon !== null || p?.kind === 'rock' || p?.kind === 'world');
+      }).length;
+      expect(lit).toBe(expected);
+    }
+    view.setLife(life(LEAVING_TO));
+    view.frame(FRAME);
+    expect(alive(view).every((o) => o.visible && o.lights === 1)).toBe(true);
+    view.destroy();
+  });
+
+  it('has nothing alive round a run star, whatever the life it is told of', () => {
+    const view = createSystemView({ dot: Texture.EMPTY });
+    view.setPlanets(planetsOf({ ...SPEC, climbed: 6 }));
+    view.setLife(life(LEAVING_TO));
+    view.frame(FRAME);
+    expect(alive(view)).toEqual([]);
+    expect(alphas(view).every((a) => a === 1)).toBe(true);
     view.destroy();
   });
 });

@@ -172,6 +172,10 @@ export interface FieldHandle {
   /**
    * Step back to see the star's planets, or come back in to the field. The planets are the
    * star's, innermost first; the field keeps running underneath while you are away from it.
+   *
+   * With the living world in the middle they are its own system, `lifeSystemOf(its star)`:
+   * the world goes out to its orbit, the view draws its star, and life on its moons and
+   * planets is drawn from the rates' `life`, which the world in the middle already has.
    */
   setSystem(open: boolean, planets: Planet[]): void;
   /** Whether this device draws the system view at all: it needs the shader bodies. */
@@ -796,6 +800,13 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     if (systemLevel > 0.5) {
       const reach = Math.max(32, systemStarRadius * 2.2);
       if (Math.hypot(event.global.x - geo.centreX, event.global.y - geo.centreY) < reach) options.onLeaveSystem?.();
+      // --- life: in the world's own system the world takes you back in too, from its orbit.
+      else {
+        const world = systemView?.homeOnScreen();
+        if (world && Math.hypot(event.global.x - world.x, event.global.y - world.y) < Math.max(32, world.radius * 2.5)) {
+          options.onLeaveSystem?.();
+        }
+      }
       return;
     }
     stir(event.global.x, event.global.y);
@@ -1175,7 +1186,13 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     const pulled = systemLevel * systemLevel * (3 - 2 * systemLevel);
     const starInView = Math.min(26, Math.max(12, Math.min(app.screen.width, app.screen.height) * 0.028));
     systemStarRadius = starInView;
-    const coreScale = lerp((reach / 64) * (1 + breath), starInView / 120, pulled);
+    // --- life: what is in the middle of the world's own system is its star, which the view
+    // draws, so the world in front of it draws away to nothing as its star comes out behind it,
+    // quickly enough that it is not left as a spot on the star once it is smaller than it.
+    const homeSystem = systemView?.home === true;
+    const coreScale = homeSystem
+      ? lerp((reach / 64) * (1 + breath), 0, 1 - (1 - pulled) * (1 - pulled))
+      : lerp((reach / 64) * (1 + breath), starInView / 120, pulled);
     // And the field fades into the disc it is, while the planets come in. Faded out, it is
     // not drawn at all: thousands of particles at no alpha still cost what they cost.
     // And while the far future is watched, what falls into the hole is not what is watched.
@@ -1319,7 +1336,8 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
         disperse,
         tint: coreTint,
         lightAt,
-        presence,
+        // --- life: the world's moons go with it as it draws away, rather than gathering on its star.
+        presence: homeSystem ? presence * (1 - pulled) : presence,
         reducedMotion: rates.reducedMotion,
       });
 
@@ -1370,6 +1388,8 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
 
     drawMoment(m, frontRadius, squash);
 
+    // --- life: what is alive round the world's star, which the world's own system draws.
+    systemView?.setLife(rates.life ?? null);
     systemView?.frame({
       centreX: geo.centreX,
       centreY: geo.centreY,
@@ -1380,7 +1400,7 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       time: systemTime,
       dt: wallDt,
       reducedMotion: rates.reducedMotion,
-      starRadius: coreScale * 120,
+      starRadius: homeSystem ? starInView : coreScale * 120,
     });
 
     if (galaxyView) {

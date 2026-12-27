@@ -1,7 +1,10 @@
 import { Container, Graphics, Sprite, type Texture } from 'pixi.js';
 import { quadMesh, setRgb, type QuadMesh } from './impostor';
-import { LIT_RING_FRAGMENT, LIT_WORLD_FRAGMENT, MOON_FRAGMENT, WANDERER_FRAGMENT } from './shading';
-import type { Planet } from '../sim/planets';
+import { BODY_SHADERS, LIT_RING_FRAGMENT, LIT_WORLD_FRAGMENT, MOON_FRAGMENT, SPIN, WANDERER_FRAGMENT } from './shading';
+import { ALIVE_FRAGMENT, homeLookAt, leavesColour } from './aliveShading';
+import { alivenessAt, lifeBodiesOf, type LifeBody, type Planet } from '../sim/planets';
+import { lightStage, type Leaves } from '../sim/life';
+import { stageAt } from '../sim/stages';
 
 /**
  * The system view: the star you are making, seen from far enough back to see its planets.
@@ -20,6 +23,13 @@ import type { Planet } from '../sim/planets';
  * As it pulls back the view also rises, to look down on the plane a little more steeply where
  * the screen has the height for it: on a tall phone the system would otherwise be a thin band
  * of crowded ellipses across the middle.
+ *
+ * **The world's own system** is the one exception to "the star you are making". What is in the
+ * middle of the field then is the world, not its star, so stepping back the world goes out to
+ * its orbit with its two moons and the view draws the star itself, in the middle. From Leaving
+ * its moons and planets come alive one by one (`sim/planets.ts`): lights on their night sides,
+ * or on a giant's moons, and colour on the worlds that can hold it. The world is alive all along.
+ * All of it is lit by its star's own colour, red, orange or gold.
  */
 
 export interface SystemViewFrame {
@@ -36,8 +46,24 @@ export interface SystemViewFrame {
   /** Seconds of wall time since the last frame. */
   dt: number;
   reducedMotion: boolean;
-  /** The star's radius on screen, which the innermost orbit keeps clear of. */
+  /**
+   * The star's radius on screen, which the innermost orbit keeps clear of. In the world's own
+   * system, the size the view draws its star at.
+   */
   starRadius: number;
+}
+
+/**
+ * Life round the world's star, as the view needs it: the same fields as the field's
+ * `WorldLifeSpec`, so the game can hand over the one it already has.
+ */
+export interface SystemLife {
+  /** Seconds since First Life. */
+  seconds: number;
+  /** Its star: 0 a red dwarf, 1 an orange dwarf, 2 a yellow dwarf. */
+  light: number;
+  /** The colour of what eats light. */
+  leaves: Leaves;
 }
 
 export interface SystemViewLayer {
@@ -46,6 +72,12 @@ export interface SystemViewLayer {
   /** In front of it. */
   front: Container;
   setPlanets(planets: Planet[]): void;
+  /** Life round the world's star, or null. Only a system with the world in it comes alive. */
+  setLife(life: SystemLife | null): void;
+  /** Whether the planets are the world's own system, with its star drawn by the view. */
+  readonly home: boolean;
+  /** Where the world is on screen while its system is shown, so a tap on it can bring you back. */
+  homeOnScreen(): { x: number; y: number; radius: number } | null;
   frame(f: SystemViewFrame): void;
   destroy(): void;
 }
@@ -69,6 +101,65 @@ interface Drawn {
   moons: Sprite[];
   /** 0..1, how far it has come up since it formed. */
   formed: number;
+  /**
+   * Life on it, in the world's system: where it comes in the order of coming alive, and the
+   * quad over it that draws its colour and its lights. A giant has no quad: its lights are on
+   * its moons. Both null for a run's planets.
+   */
+  body: LifeBody | null;
+  alive: QuadMesh | null;
+  /** The world's own two moons: small rocks lit by the star, each lighting in its turn. */
+  homeMoons: HomeMoon[];
+}
+
+interface HomeMoon {
+  quad: QuadMesh;
+  alive: QuadMesh;
+  body: LifeBody | null;
+}
+
+/** The world's moons, against the world: their size, how far out they go, and how long they take. */
+const HOME_MOON_SIZE = 0.3;
+const HOME_MOON_ORBITS = [2.1, 3.0] as const;
+const HOME_MOON_PERIODS = [9, 16] as const;
+/** The world's moons: grey, as rock with no air is. */
+const ROCK_GREYS = [0xa39d96, 0x8f8a86];
+/** A giant's moons once lit: the warm light of somewhere lived in. */
+const LIT_MOON = 0xffd8a0;
+const MOON_GREY = 0xc9c4bc;
+/** How much of its star's own colour the light on the world's system takes. */
+const STARLIGHT = 0.5;
+
+function mixRgb(a: number, b: number, t: number): number {
+  const k = Math.min(1, Math.max(0, t));
+  const ch = (c: number, s: number) => (c >> s) & 0xff;
+  const m = (s: number) => Math.round(ch(a, s) + (ch(b, s) - ch(a, s)) * k);
+  return (m(16) << 16) | (m(8) << 8) | m(0);
+}
+
+/** A colour lit by a light: the two multiplied, channel by channel. */
+function litBy(colour: number, light: number): number {
+  const ch = (c: number, s: number) => (c >> s) & 0xff;
+  const m = (s: number) => Math.round((ch(colour, s) * ch(light, s)) / 255);
+  return (m(16) << 16) | (m(8) << 8) | m(0);
+}
+
+/** The overlay that brings a body alive, with the turn of the shader it lies over. */
+function aliveQuad(name: string, extent: number, seed: number, turn: readonly [number, number], land: boolean): QuadMesh {
+  const quad = quadMesh(ALIVE_FRAGMENT, name, extent, seed, {
+    uLightDir: { value: new Float32Array([0, 0, 1]), type: 'vec3<f32>' },
+    uTurn: { value: new Float32Array(turn), type: 'vec2<f32>' },
+    uLand: { value: land ? 1 : 0, type: 'f32' },
+    uLights: { value: 0, type: 'f32' },
+    uCover: { value: 0, type: 'f32' },
+    uShallows: { value: 0, type: 'f32' },
+    uHaze: { value: 0, type: 'f32' },
+    uLeaves: { value: new Float32Array([0.22, 0.4, 0.15]), type: 'vec3<f32>' },
+    uSun: { value: new Float32Array([1, 1, 1]), type: 'vec3<f32>' },
+  });
+  quad.mesh.blendMode = 'normal';
+  quad.mesh.zIndex = 0.5;
+  return quad;
 }
 
 function normalise(x: number, y: number, z: number): [number, number, number] {
@@ -99,7 +190,7 @@ export function createSystemView(textures: { dot: Texture }): SystemViewLayer {
 
   function clear(): void {
     for (const d of drawn) {
-      for (const quad of [d.quad, ...(d.rings ?? [])]) {
+      for (const quad of [d.quad, ...(d.rings ?? []), ...(d.alive ? [d.alive] : []), ...d.homeMoons.flatMap((m) => [m.quad, m.alive])]) {
         // The shader, but not its program. Programs are cached by their source and shared: the
         // rocks' is the field's moons', the giants' the wanderer's. Destroying one here would
         // empty it under a mesh that has not been drawn yet, which then throws the first time
@@ -112,7 +203,7 @@ export function createSystemView(textures: { dot: Texture }): SystemViewLayer {
     drawn = [];
   }
 
-  function build(planet: Planet): Drawn {
+  function build(planet: Planet, index: number, bodies: readonly LifeBody[]): Drawn {
     const light = { uLightDir: { value: new Float32Array([0, 0, 1]), type: 'vec3<f32>' } };
     const quad =
       planet.kind === 'rock'
@@ -138,12 +229,44 @@ export function createSystemView(textures: { dot: Texture }): SystemViewLayer {
           return ring;
         }) as [QuadMesh, QuadMesh])
       : null;
-    const moons = Array.from({ length: planet.moons }, () => {
-      const moon = new Sprite(textures.dot);
-      moon.anchor.set(0.5);
-      moon.tint = 0xc9c4bc;
-      return moon;
-    });
+    // The world's own moons are small rocks, lit by the star as it is; anyone else's are points.
+    const moons = planet.home
+      ? []
+      : Array.from({ length: planet.moons }, () => {
+          const moon = new Sprite(textures.dot);
+          moon.anchor.set(0.5);
+          moon.tint = MOON_GREY;
+          return moon;
+        });
+    const body = bodies.find((b) => b.planet === index && b.moon === null) ?? null;
+    // Lights on its own night side, and colour on its land: on rock and on worlds. A giant's
+    // lights are on its moons.
+    const alive =
+      body && (planet.kind === 'rock' || planet.kind === 'world')
+        ? aliveQuad(
+            'system-alive',
+            planet.kind === 'world' ? 1.35 : 1.1,
+            planet.seed,
+            planet.kind === 'world' ? SPIN.world : [0.02, 0.3],
+            planet.kind === 'world',
+          )
+        : null;
+    if (alive) {
+      alive.uniforms.uSea = planet.sea;
+      alive.uniforms.uArid = planet.arid;
+    }
+    const homeMoons: HomeMoon[] = planet.home
+      ? Array.from({ length: planet.moons }, (_, k) => {
+          const seed = planet.seed + 17 + k * 29;
+          const quad = quadMesh(MOON_FRAGMENT, 'system-rock', 1.1, seed, {
+            uLightDir: { value: new Float32Array([0, 0, 1]), type: 'vec3<f32>' },
+          });
+          quad.mesh.blendMode = 'normal';
+          setRgb(quad.uniforms.uTint as Float32Array, ROCK_GREYS[k % ROCK_GREYS.length] ?? MOON_GREY);
+          const lights = aliveQuad('system-alive', 1.1, seed, [0.02, 0.3], false);
+          return { quad, alive: lights, body: bodies.find((b) => b.planet === index && b.moon === k) ?? null };
+        })
+      : [];
     // Behind the planet, the planet, in front of it: a ring's far half, the planet, its near half.
     const group = new Container();
     group.sortableChildren = true;
@@ -154,14 +277,62 @@ export function createSystemView(textures: { dot: Texture }): SystemViewLayer {
     }
     quad.mesh.zIndex = 0;
     group.addChild(quad.mesh, ...moons);
-    return { planet, group, quad, light: quad.uniforms.uLightDir as Float32Array, rings, moons, formed: 1 };
+    if (alive) group.addChild(alive.mesh);
+    for (const moon of homeMoons) group.addChild(moon.quad.mesh, moon.alive.mesh);
+    const giantBody = planet.kind === 'giant' || planet.kind === 'ice' ? body : null;
+    return {
+      planet,
+      group,
+      quad,
+      light: quad.uniforms.uLightDir as Float32Array,
+      rings,
+      moons,
+      formed: 1,
+      body: alive || giantBody ? body : null,
+      alive,
+      homeMoons,
+    };
   }
 
   const spanOf = (planets: Planet[]): number => Math.log(Math.max(SPAN, planets[planets.length - 1]?.orbit ?? 1));
 
+  // --- the world's own star, drawn here because the field's middle is the world
+
+  let life: SystemLife | null = null;
+  let home = false;
+  let homeAt: { x: number; y: number; radius: number } | null = null;
+  let sun: { group: Container; quad: QuadMesh; glow: Sprite } | null = null;
+
+  function makeSun(): { group: Container; quad: QuadMesh; glow: Sprite } {
+    const spec = BODY_SHADERS.star;
+    const quad = quadMesh(spec.fragment, 'system-sun', spec.extent, spec.seed);
+    quad.mesh.blendMode = 'add';
+    const glow = new Sprite(textures.dot);
+    glow.anchor.set(0.5);
+    glow.blendMode = 'add';
+    const group = new Container();
+    group.addChild(glow, quad.mesh);
+    // Behind the field's middle, where the world is: as the view pulls back the world draws
+    // away in front of its star, which comes out from behind it, its corona round the limb.
+    back.addChildAt(group, 1);
+    return { group, quad, glow };
+  }
+
   return {
     back,
     front,
+
+    get home(): boolean {
+      return home;
+    },
+
+    homeOnScreen(): { x: number; y: number; radius: number } | null {
+      return home ? homeAt : null;
+    },
+
+    setLife(next: SystemLife | null): void {
+      life = next;
+    },
 
     setPlanets(planets: Planet[]): void {
       // A planet that was already there stays as it was; one that was not has just formed, and
@@ -170,7 +341,10 @@ export function createSystemView(textures: { dot: Texture }): SystemViewLayer {
       const before = new Set(drawn.map((d) => d.planet.seed));
       const kept = planets.some((p) => before.has(p.seed));
       clear();
-      drawn = planets.map(build);
+      const bodies = lifeBodiesOf(planets);
+      home = bodies.length > 0;
+      homeAt = null;
+      drawn = planets.map((planet, index) => build(planet, index, bodies));
       if (kept) for (const d of drawn) d.formed = before.has(d.planet.seed) ? 1 : 0;
       else span = spanOf(planets);
       drawnFor = '';
@@ -179,7 +353,9 @@ export function createSystemView(textures: { dot: Texture }): SystemViewLayer {
     frame(f: SystemViewFrame): void {
       const shown = f.level > 0.002 && drawn.length > 0;
       back.visible = front.visible = shown;
+      if (sun) sun.group.visible = shown && home;
       if (!shown) {
+        homeAt = null;
         // Nothing forms unseen: a planet that formed while the view was in the field is simply
         // there the next time you look, with the rest already making room for it.
         for (const d of drawn) d.formed = 1;
@@ -205,6 +381,29 @@ export function createSystemView(textures: { dot: Texture }): SystemViewLayer {
       const pull = PULL + (1 - PULL) * e;
       const radiusOf = (orbit: number): number => (inner + (outer - inner) * (Math.log(orbit) / span)) * pull;
       const unit = Math.min(9.5, Math.max(4.5, Math.min(f.width, f.height) * 0.012)) * (1 + (pull - 1) * 0.5);
+
+      // The world's own star, in the middle, in its own colour; and its light on everything round it.
+      const starColour = home && life ? stageAt(lightStage(life.light)).look.core : 0xffffff;
+      const light = home ? mixRgb(0xffffff, starColour, STARLIGHT) : 0xffffff;
+      if (home) {
+        sun ??= makeSun();
+        const r = f.starRadius * (1 + (pull - 1) * 0.5);
+        sun.quad.mesh.position.set(f.centreX, f.centreY);
+        sun.quad.mesh.scale.set(r);
+        const su = sun.quad.uniforms;
+        su.uAlpha = e;
+        su.uTime = f.time;
+        su.uEdge = Math.min(0.5, 1.5 / Math.max(2, r));
+        setRgb(su.uTint as Float32Array, starColour);
+        setRgb(su.uFrom as Float32Array, starColour);
+        sun.glow.position.set(f.centreX, f.centreY);
+        sun.glow.tint = starColour;
+        sun.glow.alpha = 0.42 * e;
+        sun.glow.scale.set((r * 6) / Math.max(1, textures.dot.width));
+      }
+      const look = home && life ? homeLookAt(life.seconds) : null;
+      const leaves = life ? leavesColour(life.leaves, life.light) : null;
+      const sunRgb = [((light >> 16) & 0xff) / 255, ((light >> 8) & 0xff) / 255, (light & 0xff) / 255] as const;
 
       // The orbits, as faint lines: redrawn only when the layout changes.
       for (const d of drawn) d.formed = f.reducedMotion ? 1 : Math.min(1, d.formed + f.dt / FORMING);
@@ -246,6 +445,32 @@ export function createSystemView(textures: { dot: Texture }): SystemViewLayer {
         // Lit by the star: from the planet towards the middle, in view space.
         const toStar = normalise(-x, -y * squash, -y * depth);
         d.light.set(toStar);
+        if (home) {
+          setRgb(u.uTint as Float32Array, litBy(p.tint, light));
+          if (p.home) homeAt = { x: sx, y: sy, radius: size };
+        }
+
+        // Life on it: its colour and its lights, as far as they have come.
+        const now = d.body && life ? alivenessAt(d.body, life.seconds) : null;
+        if (d.alive) {
+          const a = d.alive;
+          a.mesh.visible = now !== null;
+          if (now) {
+            a.mesh.position.set(sx, sy);
+            a.mesh.scale.set(size);
+            const au = a.uniforms;
+            au.uAlpha = e * forming;
+            au.uEdge = u.uEdge;
+            au.uTime = f.time;
+            au.uLights = now.lights;
+            au.uCover = now.colour;
+            au.uShallows = p.home ? (look?.shallows ?? 0) : now.colour;
+            au.uHaze = p.home ? (look?.haze ?? 0) : 0;
+            (au.uLightDir as Float32Array).set(toStar);
+            if (leaves) (au.uLeaves as Float32Array).set(leaves);
+            (au.uSun as Float32Array).set(sunRgb);
+          }
+        }
 
         if (d.rings) {
           for (const ring of d.rings) {
@@ -260,22 +485,58 @@ export function createSystemView(textures: { dot: Texture }): SystemViewLayer {
           }
         }
 
+        // A giant's moons, which are where its lights are once it is alive.
+        const lit = d.alive === null && now ? now.lights : 0;
         d.moons.forEach((moon, k) => {
           const moonAngle = (f.time / (7 + k * 3.5)) * Math.PI * 2 + k * 1.7;
-          const mr = size * (1.7 + k * 0.45);
+          // Out past a ring system, if it has one.
+          const mr = size * ((p.rings ? 2.6 : 1.7) + k * 0.45);
           const mx = Math.cos(moonAngle) * mr;
           const my = Math.sin(moonAngle) * mr;
           // Behind its giant on the far side of its orbit, in front on the near.
           moon.zIndex = my > 0 ? 2 : -2;
           moon.position.set(sx + mx, sy + my * squash);
           moon.scale.set(Math.max(1.2, size * 0.16) / 60);
+          moon.tint = lit > 0 ? mixRgb(MOON_GREY, LIT_MOON, lit * 0.6) : MOON_GREY;
           moon.alpha = e * forming * 0.9;
+        });
+
+        // The world's own two moons: rocks lit by the star, going round it, each lighting in turn.
+        d.homeMoons.forEach((moon, k) => {
+          const period = HOME_MOON_PERIODS[k] ?? 16 + 7 * k;
+          const moonAngle = (f.time / period) * Math.PI * 2 + k * 2.4 + p.phase;
+          const mr = size * (HOME_MOON_ORBITS[k] ?? 3 + 0.9 * k);
+          const mx = Math.cos(moonAngle) * mr;
+          const my = Math.sin(moonAngle) * mr;
+          const z = my > 0 ? 2 : -2;
+          const ms = Math.max(1.6, size * HOME_MOON_SIZE);
+          const edge = Math.min(0.5, 1.5 / Math.max(2, ms));
+          for (const quad of [moon.quad, moon.alive]) {
+            quad.mesh.zIndex = z + (quad === moon.alive ? 0.5 : 0);
+            quad.mesh.position.set(sx + mx, sy + my * squash);
+            quad.mesh.scale.set(ms);
+            const mu = quad.uniforms;
+            mu.uAlpha = e * forming;
+            mu.uEdge = edge;
+            mu.uTime = f.time;
+            (mu.uLightDir as Float32Array).set(toStar);
+          }
+          setRgb(moon.quad.uniforms.uTint as Float32Array, litBy(ROCK_GREYS[k % ROCK_GREYS.length] ?? MOON_GREY, light));
+          const moonNow = moon.body && life ? alivenessAt(moon.body, life.seconds) : null;
+          moon.alive.mesh.visible = moonNow !== null && moonNow.lights > 0;
+          moon.alive.uniforms.uLights = moonNow?.lights ?? 0;
+          (moon.alive.uniforms.uSun as Float32Array).set(sunRgb);
         });
       }
     },
 
     destroy(): void {
       clear();
+      if (sun) {
+        sun.quad.shader.destroy();
+        sun.quad.geometry.destroy();
+        sun = null;
+      }
       back.destroy({ children: true });
       front.destroy({ children: true });
     },
