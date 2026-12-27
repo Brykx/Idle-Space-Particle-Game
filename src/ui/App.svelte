@@ -59,6 +59,7 @@
     if (sheetOpen) sheetOpen = false;
     else if (view.futureOpen) game.backToNow();
     else if (view.galaxyOpen) game.toggleGalaxy();
+    else if (view.worldVisit) game.toggleWorld();
     else if (view.systemOpen) game.toggleSystem();
   }
 
@@ -233,6 +234,12 @@
   .app[data-moment='ignition'][data-phase='gather'] :global(.caption),
   .app[data-moment='ignition'][data-phase='gather'] .summon {
     opacity: 0.08;
+  }
+
+  /* First Life: the margin steps back while the world is watched, and comes back at the turn. */
+  .app[data-moment='firstLife'][data-phase='gather'] :global(.caption),
+  .app[data-moment='firstLife'][data-phase='gather'] .summon {
+    opacity: 0.12;
   }
 
   .summon,

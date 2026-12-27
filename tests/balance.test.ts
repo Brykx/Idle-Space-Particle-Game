@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { compareTraits, runCareer, runHoleCareer, runPacing, type PacingResult, type ShapeSample } from '../tools/balance';
+import {
+  compareTraits,
+  runCareer,
+  runHoleCareer,
+  runLifeCareer,
+  runPacing,
+  type PacingResult,
+  type ShapeSample,
+} from '../tools/balance';
+import { LIFE_RUNGS } from '../src/sim/life';
 import { HOLE_CLASSES } from '../src/sim/hole';
 import { initialState } from '../src/sim/state';
 import { isRunning, tick } from '../src/sim/economy';
@@ -245,5 +254,36 @@ describe('the black hole', () => {
     const twice = runHoleCareer({ policy: 'first', checkIns: [8, 20] });
     const climb = (c: typeof eager) => c.limit - c.firstDark;
     expect(climb(twice)).toBeLessThan(1.5 * climb(eager));
+  });
+});
+
+describe('life', () => {
+  /**
+   * A rich cloud taken at the first check-in after the hole's limit: its world is a sit-down,
+   * First Life comes within a day of the limit, and from then on the ladder is the same three
+   * weeks for everyone, since nothing feeds it.
+   */
+  const eager = runLifeCareer({ policy: 'first' });
+  const summit = runLifeCareer({ policy: 'summit', light: 0 });
+  const rung = (career: typeof eager, id: string) => career.rungDays[LIFE_RUNGS.findIndex((r) => r.id === id)] ?? Infinity;
+
+  it('begins within a day of the hole reaching its limit', () => {
+    expect(eager.firstLife - eager.hole.limit).toBeLessThan(1);
+    expect(summit.firstLife - summit.hole.limit).toBeLessThan(1);
+    expect(summit.firstLife).toBeGreaterThan(eager.firstLife);
+  });
+
+  it('makes its world in about half an hour, by whichever star', () => {
+    for (const career of [eager, summit, runLifeCareer({ policy: 'first', light: 1 })]) {
+      expect(career.worldSeconds / 60).toBeGreaterThan(15);
+      expect(career.worldSeconds / 60).toBeLessThan(50);
+    }
+  });
+
+  it('looks up at the sky in the seventh week, and reaches the edge about three weeks after it began', () => {
+    expect(rung(eager, 'minds')).toBeGreaterThan(40);
+    expect(rung(eager, 'minds')).toBeLessThan(50);
+    expect(rung(eager, 'edge') - eager.firstLife).toBeCloseTo(522 / 24, 6);
+    expect(rung(summit, 'edge')).toBeLessThan(60);
   });
 });

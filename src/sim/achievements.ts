@@ -4,6 +4,7 @@ import type { GameState } from './state';
 import { UPGRADE_IDS } from './upgrades';
 import { STARDUST_LIST } from './sky';
 import { SPECTRAL_CLASSES, stageIndexById, stageAt } from './stages';
+import { lifeProgress, rungIndexById } from './life';
 
 /**
  * Achievements: the cheapest retention mechanic there is, and the only one that rewards
@@ -511,7 +512,44 @@ export const ACHIEVEMENTS: Achievement[] = [
     how: 'Let time pass until the last of your stars goes out',
     test: (c) => c.state.stats.futuresWatched >= 1,
   },
+
+  // --- life: five, each arriving with its rung. Life is not fed, so these only ask for time --
+  {
+    id: 'somethingInTheWater',
+    name: 'Something in the Water',
+    how: 'Make a world from what your stars made, and watch',
+    test: (c) => c.state.life !== null,
+  },
+  {
+    id: 'changeInTheAir',
+    name: 'A Change in the Air',
+    how: 'Let life change the air of its world',
+    test: (c) => lifeAtLeast(c, 'oxygen'),
+  },
+  {
+    id: 'outOfTheSea',
+    name: 'Out of the Sea',
+    how: 'Let life come out of the sea',
+    test: (c) => lifeAtLeast(c, 'land'),
+  },
+  {
+    id: 'lookingUp',
+    name: 'Looking Up',
+    how: 'Let life look up at your sky',
+    test: (c) => lifeAtLeast(c, 'minds'),
+  },
+  {
+    id: 'everythingYouMade',
+    name: 'Everything You Made',
+    how: 'Let life reach every star you made',
+    // The front has crossed the whole galaxy by the time the edge is all that is left.
+    test: (c) => lifeAtLeast(c, 'edge'),
+  },
 ];
+
+function lifeAtLeast(c: AchievementContext, rung: string): boolean {
+  return (lifeProgress(c.state)?.index ?? -1) >= rungIndexById(rung);
+}
 
 export const ACHIEVEMENT_COUNT = ACHIEVEMENTS.length;
 
