@@ -70,6 +70,18 @@ import {
 } from './sim/hole';
 import { COMPLETE_AT } from './sim/clouds';
 import {
+  FERMI_AT,
+  FERMI_LINE,
+  placesWords,
+  reachedBetween,
+  reachedDayLine,
+  reachedLine,
+  spreadIn,
+  spreadNow,
+  starsReached,
+  type SpreadNow,
+} from './sim/spread';
+import {
   LAST_RUNG,
   LIFE_FORK_OPTIONS,
   LIFE_FORK_WORDS,
@@ -88,6 +100,7 @@ import {
   openLifeFork,
   originOf,
   richOffers,
+  rungIndexById,
   whatTheyMade,
   worldReady,
   type LifeForkId,
@@ -447,6 +460,8 @@ export interface StarView {
   fell: boolean;
   /** Its world is alive: the star life began by. */
   alive: boolean;
+  /** "Life reached it on day 52.", once it has; empty before, and for life's own star. */
+  reached: string;
 }
 
 export interface ElementRowView {
@@ -626,6 +641,12 @@ export interface View {
   /** Whether the Journal says that life by a red dwarf is an open question: before a world is
    *  chosen, and after, for a red dwarf's world. */
   madeRedDwarf: boolean;
+  /** On the last rung, the view can step back from the galaxy to the edge of what can ever be reached. */
+  edgeAvailable: boolean;
+  edgeOpen: boolean;
+  /** "Life reached 12 more of your stars.", and Fermi's line, if they came while you were away. */
+  awayReached: string;
+  awayFermi: string;
   /** During a run, the world can be visited, and the visit is under way; and the way back, in words. */
   worldVisitAvailable: boolean;
   worldVisit: boolean;
@@ -753,6 +774,10 @@ function emptyView(): View {
     lifeLadder: [],
     made: [],
     madeRedDwarf: false,
+    edgeAvailable: false,
+    edgeOpen: false,
+    awayReached: '',
+    awayFermi: '',
     worldVisitAvailable: false,
     worldVisit: false,
     worldBack: '',
@@ -854,6 +879,10 @@ function createGame() {
   let lifeRungSeen = -1;
   /** During a run, a visit to the living world: a visit, not a place, so not saved. */
   let worldVisit = false;
+  /** Whether the view has stepped back past the galaxy to the edge. A visit, like the galaxy: not saved. */
+  let edgeOpen = false;
+  /** Life's clock when its spread was last looked at, so each star it reaches is said once. -1 until then. */
+  let spreadSeen = -1;
   /** What your stars made, kept until the sky or life changes. */
   let madeCache: { key: string; views: MadeView[] } = { key: '', views: [] };
   /** The rich clouds on offer, kept until something they are worked out from changes. */
@@ -911,6 +940,9 @@ function createGame() {
     const progress = lifeProgress(state);
     view.awayKinds = progress && state.cloud === null ? formatKinds(progress.kinds) : '';
     view.awayWorld = report.world;
+    const more = report.reachedBefore !== null && report.reachedAfter !== null ? report.reachedAfter - report.reachedBefore : 0;
+    view.awayReached = more > 1 ? `Life reached ${more} more of your stars.` : more === 1 ? 'Life reached one more of your stars.' : '';
+    view.awayFermi = report.fermi ? FERMI_LINE : '';
     // The dialog says it, so the banner does not need to as well.
     state.stageSeen = Math.max(state.stageSeen, stageAfter);
   }
@@ -1362,14 +1394,30 @@ function createGame() {
   }
 
   function galaxyStars(): { stars: GalaxyStar[]; shape: GalaxyShape | undefined } {
-    const key = `${state.skySeed}|${state.sky.map((star) => star.id).join(',')}`;
+    const key = `${state.skySeed}|${state.sky.map((star) => star.id).join(',')}|${state.life?.star ?? 0}|${state.life?.bornAt ?? 0}`;
     if (key !== galaxyCache.key) {
       const galaxy = galaxyOf(state.sky, state.skySeed);
+      // When life reaches each star is fixed by the sky, so it is worked out with the places.
+      const spread = spreadIn(state, galaxy);
       const stars = galaxy.stars.flatMap((place) => {
         const record = state.sky.find((star) => star.id === place.id);
-        return record
-          ? [{ ...place, name: record.name, colour: stageAt(safeStageIndex(record.stage)).look.core }]
-          : [];
+        if (!record) return [];
+        const stage = stageAt(safeStageIndex(record.stage));
+        const reachedAt = spread?.byId.get(record.id)?.at;
+        return [
+          {
+            ...place,
+            name: record.name,
+            colour: stage.look.core,
+            ...(reachedAt !== undefined
+              ? {
+                  reachedAt,
+                  made: new Date(record.releasedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }),
+                  className: stage.name,
+                }
+              : {}),
+          },
+        ];
       });
       galaxyCache = { key, stars, shape: galaxy.shape };
     }
@@ -1380,12 +1428,71 @@ function createGame() {
     const next = open && canSeeGalaxy();
     if (next === galaxyOpen) return;
     galaxyOpen = next;
+    // The edge is seen from the galaxy: closing one closes both, and the field brings it in first.
+    if (!galaxyOpen) edgeOpen = false;
     if (galaxyOpen) {
       announcements.unshift({ eyebrow: 'Its galaxy', title: 'Everything you made, seen from outside it', body: '' });
       showNextAnnouncement();
     }
     refreshField();
     refreshView();
+  }
+
+  /** Life's spread now, as the galaxy view is told it: null before First Life. */
+  function lifeNow(): SpreadNow | null {
+    const spread = spreadIn(state);
+    return spread ? spreadNow(spread, lifeSeconds(state)) : null;
+  }
+
+  /** On the last rung, from the galaxy: everything that can ever be reached, and how little that is. */
+  function canSeeEdge(): boolean {
+    return galaxyOpen && field?.hasEdge === true && lifeProgress(state)?.index === LAST_RUNG;
+  }
+
+  function showEdge(open: boolean): void {
+    const next = open && canSeeEdge();
+    if (next === edgeOpen) return;
+    edgeOpen = next;
+    refreshField();
+    refreshView();
+  }
+
+  /** The light from your galaxy has gone as far as it ever can. Said once per viewing. */
+  function edgeReached(): void {
+    if (!edgeOpen) return;
+    announcements.unshift({
+      eyebrow: 'The Edge',
+      title: 'Nothing further can ever be reached.',
+      body: 'Even at the speed of light, something leaving now could only ever reach about one galaxy in twenty of those we can see. The rest are being carried off faster than anything can cross.',
+    });
+    showNextAnnouncement();
+  }
+
+  /**
+   * Life has reached more of your stars while the page was open: say each, by name. Many at once
+   * (the tab was hidden a while) are said as one line, and Fermi's question when its time comes.
+   */
+  function noticeSpread(): void {
+    const spread = spreadIn(state);
+    if (!spread) {
+      spreadSeen = -1;
+      return;
+    }
+    const now = lifeSeconds(state);
+    if (spreadSeen < 0 || now < spreadSeen) {
+      spreadSeen = now;
+      return;
+    }
+    if (now === spreadSeen) return;
+    const reached = reachedBetween(spread, spreadSeen, now);
+    const fermi = spreadSeen < FERMI_AT && now >= FERMI_AT;
+    spreadSeen = now;
+    if (reached.length > 2) {
+      announce('Your Stars', `Life has reached ${reached.length} more of your stars.`, '');
+    } else {
+      for (const star of reached) announce('Your Stars', reachedLine(state.sky, star.id, Date.now()), '');
+    }
+    if (fermi) announce('Your Stars', FERMI_LINE, '');
   }
 
   // ---------------------------------------------------------------- let time pass
@@ -1571,9 +1678,11 @@ function createGame() {
       ambience?.cancelFirstLife();
     }
     lifeRungSeen = -1;
+    spreadSeen = -1;
     worldVisit = false;
     endFuture(true);
     galaxyOpen = false;
+    edgeOpen = false;
   }
 
   /** A fork as the caption offers it, with the answer it already has marked. */
@@ -1616,6 +1725,7 @@ function createGame() {
     // First, so that everything below already knows whether a moment is holding the old stage.
     noticePromotion();
     noticeLifeRung();
+    noticeSpread();
     const progress = stageProgress(state.totalMassEver);
 
     view.stageName = progress.stage.name;
@@ -1729,6 +1839,9 @@ function createGame() {
       const next = LIFE_RUNGS[progress.index + 1];
       view.stageName = rung?.name ?? 'First Life';
       view.mass = formatKinds(progress.kinds);
+      // From Your Stars the caption counts places instead: how many of your stars life is on.
+      const spread = progress.index >= rungIndexById('yourStars') ? spreadIn(state) : null;
+      if (spread) view.mass = placesWords(starsReached(spread, progress.seconds));
       view.accent = accentOf(progress.index >= LIGHT_RUNG ? LEAF_ACCENT[state.life.leaves] : stageAt(PLANET_STAGE).look.core);
       view.hairline = next ? progress.fraction : 1;
       view.captionNext = next ? `${next.name} ${roughly(progress.toNext)}` : (rung?.line ?? '');
@@ -1784,6 +1897,9 @@ function createGame() {
     if (galaxyOpen && !canSeeGalaxy()) galaxyOpen = false;
     view.galaxyOpen = galaxyOpen;
     view.galaxyAvailable = galaxyOpen || canSeeGalaxy();
+    if (edgeOpen && !canSeeEdge()) edgeOpen = false;
+    view.edgeOpen = edgeOpen;
+    view.edgeAvailable = edgeOpen || canSeeEdge();
 
     // --- let time pass --------------------------------------------------------------------
     view.futureOpen = future !== null;
@@ -1792,6 +1908,9 @@ function createGame() {
     // --- the sky -----------------------------------------------------------------------
     view.stardust = formatStardust(state.stardust);
     view.skyBonus = `x${rates.skyMultiplier.toFixed(2)}`;
+    // Worked out once for the whole catalogue, not once a star.
+    const spread = spreadIn(state);
+    const lifeClock = lifeSeconds(state);
     view.sky = state.sky
       .map((star) => {
         const stage = stageAt(safeStageIndex(star.stage));
@@ -1810,6 +1929,8 @@ function createGame() {
           y: star.y,
           fell: star.fell === true,
           alive: state.life?.star === star.id,
+          reached:
+            spread && state.life ? (reachedDayLine(spread, star.id, lifeClock, state.life, state.stats.startedAt) ?? '') : '',
         };
       })
       .reverse();
@@ -2031,7 +2152,9 @@ function createGame() {
     if (refreshHoleField()) return;
     // No hole in the middle, so no galaxy round it: it closes, keeping its stars as it goes.
     galaxyOpen = false;
-    if (field.hasGalaxy) field.setGalaxy(false, galaxyCache.stars, galaxyCache.shape);
+    edgeOpen = false;
+    if (field.hasEdge) field.setEdge(false);
+    if (field.hasGalaxy) field.setGalaxy(false, galaxyCache.stars, galaxyCache.shape, lifeNow());
     const rates = deriveRates(state);
     const shown = shownStage();
     const { look } = stageAt(shownStage());
@@ -2162,7 +2285,9 @@ function createGame() {
     // The galaxy round the hole is still there to step back to.
     if (galaxyOpen && !canSeeGalaxy()) galaxyOpen = false;
     const galaxy = galaxyStars();
-    field.setGalaxy(galaxyOpen, galaxy.stars, galaxy.shape);
+    field.setGalaxy(galaxyOpen, galaxy.stars, galaxy.shape, lifeNow());
+    if (edgeOpen && !canSeeEdge()) edgeOpen = false;
+    if (field.hasEdge) field.setEdge(edgeOpen);
     refreshSound();
     return true;
   }
@@ -2215,7 +2340,9 @@ function createGame() {
     // The galaxy round it, from Supermassive, when the view has stepped back to see it.
     if (galaxyOpen && !canSeeGalaxy()) galaxyOpen = false;
     const galaxy = galaxyStars();
-    field.setGalaxy(galaxyOpen, galaxy.stars, galaxy.shape);
+    field.setGalaxy(galaxyOpen, galaxy.stars, galaxy.shape, lifeNow());
+    if (edgeOpen && !canSeeEdge()) edgeOpen = false;
+    if (field.hasEdge) field.setEdge(edgeOpen);
     refreshSound();
     return true;
   }
@@ -2458,6 +2585,7 @@ function createGame() {
         onArrive: arrived,
         onSight: sightSeen,
         onLeaveSystem: () => showSystem(false),
+        onEdgeReached: edgeReached,
       });
       refreshScene();
       refreshField();
@@ -2573,6 +2701,11 @@ function createGame() {
       save();
       refreshView();
       refreshField();
+    },
+
+    /** From the galaxy on the last rung, step back to the edge of what can ever be reached, or come back. */
+    toggleEdge(): void {
+      showEdge(!edgeOpen);
     },
 
     /** During a run, visit the living world, or come back to the run. */

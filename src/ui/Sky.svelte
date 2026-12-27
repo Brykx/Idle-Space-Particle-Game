@@ -335,6 +335,8 @@
               {/if}
               {#if star.alive}
                 <span class="detail system alive">Its world is alive.</span>
+              {:else if star.reached}
+                <span class="detail system alive">{star.reached}</span>
               {/if}
             </div>
           </li>

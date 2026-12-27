@@ -1294,6 +1294,63 @@ test.describe('life', () => {
     expect(errors, 'nothing thrown').toEqual([]);
   });
 
+  test('reaches your stars one by one, and steps back at last to the edge', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    await seedSave(page, {
+      version: 7,
+      mass: '0',
+      totalMassEver: '0',
+      playTime: 2_000_000,
+      cloud: null,
+      sky: [...SKY, WORLD_STAR],
+      hole: FINISHED_HOLE,
+      life: { ...LIVING(0), beganAt: 2_000_000 - 470 * 3600 },
+    });
+    await page.goto('/');
+    // Forty-four hours into Your Stars, the caption counts places, not kinds.
+    await expect(page.locator('.stage-name')).toHaveText('Your Stars');
+    await expect(page.locator('.mass')).toHaveText(/^[1-4] of 4$/);
+    await openSheet(page, 'Sky');
+    await expect(page.getByTestId('catalogue')).toContainText('Its world is alive.');
+    await page.keyboard.press('Escape');
+
+    const late = await page.context().newPage();
+    late.on('pageerror', (error) => errors.push(String(error)));
+    await seedSave(late, {
+      version: 7,
+      mass: '0',
+      totalMassEver: '0',
+      playTime: 2_000_000,
+      cloud: null,
+      sky: [...SKY, WORLD_STAR],
+      hole: FINISHED_HOLE,
+      life: { ...LIVING(0), beganAt: 2_000_000 - 530 * 3600 },
+    });
+    await late.goto('/');
+    await expect(late.locator('.stage-name')).toHaveText('The Edge');
+    await expect(late.locator('.mass')).toHaveText('4 of 4');
+    await expect(late.locator('.next')).toHaveText('Nothing further can ever be reached.');
+    await openSheet(late, 'Sky');
+    await expect(late.getByTestId('catalogue')).toContainText('Life reached it on day');
+    await late.keyboard.press('Escape');
+    // The edge is seen from the galaxy, and only from there.
+    await expect(late.getByTestId('edge-toggle')).toHaveCount(0);
+    await late.getByTestId('galaxy-toggle').click();
+    await expect(late.locator('main.app')).toHaveAttribute('data-view', 'galaxy');
+    const edge = late.getByTestId('edge-toggle');
+    await expect(edge).toHaveText('The edge');
+    await edge.click();
+    await expect(late.locator('main.app')).toHaveAttribute('data-view', 'edge');
+    await expect(edge).toHaveText('Back to its galaxy');
+    await late.keyboard.press('Escape');
+    await expect(late.locator('main.app')).toHaveAttribute('data-view', 'galaxy');
+    await late.keyboard.press('Escape');
+    await expect(late.locator('main.app')).toHaveAttribute('data-view', 'field');
+    await late.close();
+    expect(errors, 'nothing thrown').toEqual([]);
+  });
+
   test('offers where it began while it is beginning, already answered', async ({ page }) => {
     await seedSave(page, {
       version: 7,

@@ -64,6 +64,15 @@
     </p>
   {/if}
 
+  <!-- On the last rung, past the galaxy: everything that can ever be reached. -->
+  {#if view.edgeAvailable}
+    <p class="fork edge">
+      <button class="fork-option" data-testid="edge-toggle" aria-pressed={view.edgeOpen} onclick={() => game.toggleEdge()}
+        >{view.edgeOpen ? 'Back to its galaxy' : 'The edge'}</button
+      >
+    </p>
+  {/if}
+
   <!-- Round the hole, the far future of your sky: two and a half minutes, left whenever you like. -->
   {#if view.futureAvailable}
     <p class="fork future">

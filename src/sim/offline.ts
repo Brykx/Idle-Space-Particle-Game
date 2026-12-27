@@ -3,7 +3,8 @@ import { currentsFlowing, isRunning, tick } from './economy';
 import { stageIndexFor } from './stages';
 import type { GameState } from './state';
 import { holeSuns } from './hole';
-import { lifeProgress } from './life';
+import { lifeProgress, lifeSeconds } from './life';
+import { FERMI_AT, starsReachedIn } from './spread';
 
 /**
  * Offline progress.
@@ -67,6 +68,11 @@ export interface AwayReport {
   lifeAfter: number | null;
   /** The run was a world's, and it is finished: life is waiting for someone to watch it begin. */
   world: boolean;
+  /** How many of your stars life had reached when you left, and when you came back, or null without life. */
+  reachedBefore: number | null;
+  reachedAfter: number | null;
+  /** Fermi's question came while you were away: life has looked for anyone else, and found nobody. */
+  fermi: boolean;
 }
 
 /**
@@ -86,6 +92,8 @@ export function applyOffline(s: GameState, now = Date.now()): AwayReport | null 
   const stageBefore = stageIndexFor(s.totalMassEver);
   const holeBefore = s.feeding ? holeSuns(s) : null;
   const lifeBefore = lifeProgress(s)?.index ?? null;
+  const reachedBefore = starsReachedIn(s)?.reached ?? null;
+  const lifeClockBefore = s.life ? lifeSeconds(s) : null;
   const rich = s.cloud?.rich === true;
 
   // Recorded before the catch-up, not after: achievements are awarded inside `tick`, so a
@@ -120,5 +128,8 @@ export function applyOffline(s: GameState, now = Date.now()): AwayReport | null 
     lifeBefore,
     lifeAfter: lifeBefore !== null ? (lifeProgress(s)?.index ?? null) : null,
     world: rich && wasRunning && !isRunning(s),
+    reachedBefore,
+    reachedAfter: reachedBefore !== null ? (starsReachedIn(s)?.reached ?? null) : null,
+    fermi: lifeClockBefore !== null && lifeClockBefore < FERMI_AT && lifeSeconds(s) >= FERMI_AT,
   };
 }

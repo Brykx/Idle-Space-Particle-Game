@@ -5,6 +5,7 @@ import { UPGRADE_IDS } from './upgrades';
 import { STARDUST_LIST } from './sky';
 import { SPECTRAL_CLASSES, stageIndexById, stageAt } from './stages';
 import { lifeProgress, rungIndexById } from './life';
+import { everyStarReachedIn } from './spread';
 
 /**
  * Achievements: the cheapest retention mechanic there is, and the only one that rewards
@@ -542,8 +543,8 @@ export const ACHIEVEMENTS: Achievement[] = [
     id: 'everythingYouMade',
     name: 'Everything You Made',
     how: 'Let life reach every star you made',
-    // The front has crossed the whole galaxy by the time the edge is all that is left.
-    test: (c) => lifeAtLeast(c, 'edge'),
+    // Every star in the sky at the time: one made later is reached ten minutes after it is made.
+    test: (c) => everyStarReachedIn(c.state),
   },
 ];
 

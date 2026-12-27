@@ -44,6 +44,14 @@
       <p class="promoted">Life went from <strong>{view.awayLifeFrom}</strong> to <strong>{view.awayLifeTo}</strong>.</p>
     {/if}
 
+    {#if view.awayReached}
+      <p class="promoted">{view.awayReached}</p>
+    {/if}
+
+    {#if view.awayFermi}
+      <p class="promoted">{view.awayFermi}</p>
+    {/if}
+
     {#if view.awayWorld}
       <p class="promoted">Your world is finished. Nothing more is falling on it.</p>
     {/if}

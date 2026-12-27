@@ -339,6 +339,18 @@ describe('life, once it has begun', () => {
     expect(report.world).toBe(false);
   });
 
+  it('says in the away report how many of your stars life reached, and that it found nobody', () => {
+    const s = living();
+    // An hour before the front sets out: life is on its own star alone.
+    s.life!.beganAt = s.playTime - (rungStart(rungIndexById('yourStars')) - HOUR);
+    s.lastSeen = NOW - 100 * HOUR * 1000;
+    const report = applyOffline(s, NOW)!;
+    expect(report.reachedBefore).toBe(1);
+    expect(report.reachedAfter).toBe(s.sky.length);
+    expect(report.fermi).toBe(true);
+    expect(s.achievements).toContain('everythingYouMade');
+  });
+
   it('says in the away report that a world was finished, and leaves First Life to be watched', () => {
     const s = atTheLimit();
     // Every current already opened, as it is for anyone who has come this far.
