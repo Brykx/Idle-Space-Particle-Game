@@ -10,6 +10,8 @@ import {
   type GalaxyStar,
 } from '../src/render/galaxyView';
 import { galaxyOf } from '../src/sim/galaxy';
+import type { Life } from '../src/sim/life';
+import { SPREAD_FROM, SPREAD_TO, spreadNow, spreadOf, starsReached, type Spread } from '../src/sim/spread';
 import { STAGES } from '../src/sim/stages';
 import type { StarRecord } from '../src/sim/sky';
 
@@ -33,8 +35,17 @@ import type { StarRecord } from '../src/sim/sky';
  *   &hole=3        the hole's shadow radius once stepped back, in pixels
  *   &sky           the real sky behind, handing over to the galaxy as it would in the game
  *
+ * Life, which goes out to your stars in the last days of a career:
+ *
+ *   &life          life on your newest star, made at First Life; `&life=12` on that one instead
+ *   &rung=0.5      how far through Your Stars it is, 0 to 1, past 1 for after it has crossed
+ *   &hours=474     or life's clock, in hours since First Life (Your Stars is 426 to 522)
+ *   &lifeSpeed=1   life's clock, in seconds for each second here: 2000 to watch the front go out
+ *   &late=3        that many stars made after life's, the newest of them a few minutes ago
+ *
  * For scripted screenshots, `window.galaxy` has `setLevel(level)`, which holds the view at a
- * level, and `stats()`, the frame times since the last call.
+ * level, `setLifeHours(hours)`, which sets life's clock, and `stats()`, the frame times since
+ * the last call.
  */
 
 const parent = document.getElementById('field') as HTMLElement;
@@ -91,6 +102,30 @@ function scatter(n: number): number {
 }
 
 const count = Number(params.get('stars') ?? 40);
+const withLife = params.has('life');
+const late = withLife ? Math.max(0, Math.min(count - 1, Number(params.get('late') ?? 0))) : 0;
+/** Life's own star: the newest made before the late ones, unless one is asked for. */
+const lifeStar = Number(params.get('life') || count - late);
+const rung = params.get('rung');
+let lifeClock = rung !== null ? SPREAD_FROM + (SPREAD_TO - SPREAD_FROM) * Number(rung) : Number(params.get('hours') ?? 474) * 3600;
+const lifeSpeed = Number(params.get('lifeSpeed') ?? 1);
+/** First Life, on the wall clock: life's clock is the time since. */
+const bornAt = Date.now() - lifeClock * 1000;
+
+/**
+ * When a star was made, in the order of their ids as in a real sky: most of a day apart up to
+ * life's, any after it through life's time so far, and the late ones in the last few minutes.
+ */
+function madeAt(i: number): number {
+  if (!withLife) return Date.now() - (count - i) * 86_400_000;
+  const id = i + 1;
+  const lateFrom = count - late;
+  if (id > lateFrom) return Date.now() - (count - id + 1) * 7 * 60_000;
+  if (id <= lifeStar) return bornAt - (lifeStar - id) * 0.8 * 86_400_000;
+  const span = Math.max(0, Date.now() - bornAt - (late + 1) * 7 * 60_000);
+  return bornAt + (span * (id - lifeStar)) / (lateFrom - lifeStar + 1);
+}
+
 const records: StarRecord[] = Array.from({ length: count }, (_, i) => {
   const cls = CLASSES[classFor(i)] ?? CLASSES[0]!;
   const word = NAMES[i % NAMES.length] ?? 'Star';
@@ -103,7 +138,7 @@ const records: StarRecord[] = Array.from({ length: count }, (_, i) => {
     completed: true,
     stardust: 10,
     seconds: 3600,
-    releasedAt: Date.now() - (count - i) * 86_400_000,
+    releasedAt: madeAt(i),
     cloud: `${word} Veil`,
     hue: 214,
     trait: 'quiet',
@@ -114,10 +149,22 @@ const records: StarRecord[] = Array.from({ length: count }, (_, i) => {
 });
 
 const galaxy = galaxyOf(records, seed);
+const life: Life | null = withLife
+  ? { star: lifeStar, world: 'ocean', light: 1, seed: 1, origin: 'vents', leaves: 'green', beganAt: 0, bornAt }
+  : null;
+const spread: Spread | null = life ? spreadOf(records, seed, life, galaxy) : null;
 const stars: GalaxyStar[] = galaxy.stars.map((place, i) => ({
   ...place,
   name: records[i]?.name ?? '',
   colour: CLASSES[place.classIndex]?.look.core ?? 0xffffff,
+  // As the game hands them over once there is life: when it reaches each, and the day you made it.
+  ...(spread
+    ? {
+        reachedAt: spread.byId.get(place.id)?.at,
+        made: new Date(records[i]?.releasedAt ?? 0).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }),
+        className: CLASSES[place.classIndex]?.name,
+      }
+    : {}),
 }));
 
 // --- the scene -------------------------------------------------------------------------------
@@ -184,6 +231,8 @@ app.ticker.add(() => {
   if (elapsed > backAt) open = false;
   if (!holding) level = stepGalaxyLevel(level, open, dt, reduced);
   if (!reduced) time += dt * speed;
+  lifeClock += dt * lifeSpeed;
+  if (spread) view.setLife(spreadNow(spread, lifeClock));
 
   const { width, height } = app.screen;
   const centreX = width / 2;
@@ -215,7 +264,9 @@ app.ticker.add(() => {
   });
   spent.push(performance.now() - began);
 
-  label.textContent = `Its galaxy  ·  level ${level.toFixed(2)}  ·  ${count} stars  ·  ${populationSize(width, height)} made up${reduced ? '  ·  reduced motion' : ''}`;
+  const places = spread ? starsReached(spread, lifeClock) : null;
+  const lifeWords = places ? `  ·  life ${(lifeClock / 3600).toFixed(1)} h, on ${places.reached} of ${places.total}` : '';
+  label.textContent = `Its galaxy  ·  level ${level.toFixed(2)}  ·  ${count} stars  ·  ${populationSize(width, height)} made up${lifeWords}${reduced ? '  ·  reduced motion' : ''}`;
 });
 
 (window as unknown as { galaxy: unknown }).galaxy = {
@@ -227,6 +278,10 @@ app.ticker.add(() => {
   },
   release(): void {
     holding = false;
+  },
+  /** Life's clock, in hours since First Life. */
+  setLifeHours(hours: number): void {
+    lifeClock = hours * 3600;
   },
   level: (): number => level,
   /**

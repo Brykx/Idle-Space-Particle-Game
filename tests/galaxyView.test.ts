@@ -4,17 +4,23 @@ import {
   GALAXY_DISSOLVE_SECONDS,
   GALAXY_RETURN_SECONDS,
   GALAXY_REVEAL_SECONDS,
+  LIFE_GLOW,
   createGalaxyView,
+  distanceInDisc,
   galaxyCamera,
   populationSize,
   skyAlphaAt,
   stepGalaxyLevel,
+  sweepSeconds,
+  sweptFront,
   type GalaxyStar,
   type GalaxyViewFrame,
   type GalaxyViewLayer,
 } from '../src/render/galaxyView';
 import { createSky } from '../src/render/sky';
 import { GALAXY, galaxyOf } from '../src/sim/galaxy';
+import type { Life } from '../src/sim/life';
+import { SPREAD_FROM, SPREAD_TO, spreadNow, spreadOf, type Spread } from '../src/sim/spread';
 import { STAGES } from '../src/sim/stages';
 import type { StarRecord } from '../src/sim/sky';
 
@@ -83,6 +89,48 @@ function pointOf(view: GalaxyViewLayer, colour: number): { x: number; y: number 
   const point = parent.children[parent.children.indexOf(glow as Sprite) + 1] as Sprite;
   expect(point.position.x).toBeCloseTo(glow?.position.x as number, 9);
   return { x: point.position.x, y: point.position.y };
+}
+
+/** Your stars with life on the newest of them, as the game hands them over once there is life. */
+function livingOf(count: number): { stars: GalaxyStar[]; shape: typeof GALAXY; spread: Spread; life: Life } {
+  const { stars, records, shape } = starsOf(count);
+  const newest = records[records.length - 1] as StarRecord;
+  const life: Life = { star: newest.id, world: 'ocean', light: 1, seed: 3, origin: 'vents', leaves: 'green', beganAt: 0, bornAt: newest.releasedAt };
+  const spread = spreadOf(records, 7, life);
+  return {
+    // Colours far enough apart that each is its own once whitened for its point.
+    stars: stars.map((star, i) => ({
+      ...star,
+      colour: 0x203040 + i * 0x050307,
+      reachedAt: spread.byId.get(star.id)?.at,
+      made: `${star.id} Dec 2026`,
+      className: 'Red Dwarf',
+    })),
+    shape,
+    spread,
+    life,
+  };
+}
+
+function lightOf(view: GalaxyViewLayer): Record<string, unknown> {
+  const mesh = view.back.children.find(
+    (child): child is Mesh<Geometry> => child instanceof Mesh && child.shader?.resources.galaxyLight !== undefined,
+  );
+  return (mesh?.shader?.resources.galaxyLight as UniformGroup).uniforms;
+}
+
+/** The tint a star's point is drawn in: its colour, whitened. */
+function whitened(c: number): number {
+  const ch = (s: number): number => Math.round(((c >> s) & 0xff) + (255 - ((c >> s) & 0xff)) * 0.35);
+  return (ch(16) << 16) | (ch(8) << 8) | ch(0);
+}
+
+/** A star's glow, found by its point, which keeps the star's own colour whatever the glow does. */
+function glowOf(view: GalaxyViewLayer, colour: number): Sprite {
+  const point = [...sprites(view.back), ...sprites(view.front)].find((sprite) => sprite.tint === whitened(colour));
+  expect(point).toBeDefined();
+  const parent = point?.parent as Container;
+  return parent.children[parent.children.indexOf(point as Sprite) - 1] as Sprite;
 }
 
 function names(view: GalaxyViewLayer): Text[] {
@@ -301,5 +349,178 @@ describe('the galaxy view', () => {
     expect(population(view)).not.toBe(mesh);
     view.destroy();
     expect(view.back.destroyed).toBe(true);
+  });
+
+  it('tells the front again over a few seconds for each star, eased, from life\'s own star', () => {
+    expect(sweepSeconds(0)).toBe(6);
+    expect(sweepSeconds(30)).toBe(15);
+    expect(sweepSeconds(500)).toBe(40);
+    expect(sweptFront(0.8, 0, 10)).toBe(0);
+    expect(sweptFront(0.8, 5, 10)).toBeCloseTo(0.4, 9);
+    expect(sweptFront(0.8, 10, 10)).toBe(0.8);
+    expect(sweptFront(0.8, 30, 10)).toBe(0.8);
+    let last = 0;
+    for (let t = 0; t <= 10; t += 0.25) {
+      expect(sweptFront(0.8, t, 10)).toBeGreaterThanOrEqual(last);
+      last = sweptFront(0.8, t, 10);
+    }
+    // Measured as the spread measures it.
+    const { stars, spread } = livingOf(12);
+    const home = stars.find((star) => star.id === spread.origin) as GalaxyStar;
+    for (const star of stars) expect(distanceInDisc(star, home)).toBeCloseTo(spread.byId.get(star.id)?.distance as number, 9);
+  });
+
+  it('before Your Stars, lights only life\'s own star, and calls the names in the order you made them', () => {
+    const view = createGalaxyView({ dot: Texture.WHITE });
+    const { stars, shape, spread } = livingOf(10);
+    view.setStars(stars, shape);
+    view.setLife(spreadNow(spread, SPREAD_FROM - 3600));
+    const said: string[] = [];
+    for (let i = 0; i < 60 * 20; i++) {
+      view.frame({ ...FRAME, dt: 1 / 20, time: i / 20 });
+      for (const name of names(view)) if (name.alpha > 0.5 && !said.includes(name.text)) said.push(name.text);
+    }
+    for (const star of stars) {
+      expect(glowOf(view, star.colour).tint).toBe(star.id === spread.origin ? LIFE_GLOW : star.colour);
+    }
+    // No front, and no line under any name: it has not gone anywhere yet.
+    expect((lightOf(view).uLife as Float32Array)[3]).toBe(0);
+    expect(said.filter((text) => text.startsWith('Star'))).toHaveLength(10);
+    expect(said.some((text) => text.includes('DEC'))).toBe(false);
+    view.destroy();
+  });
+
+  it('goes out from life\'s star as the view arrives, lighting and naming each star it has reached as it reaches it', () => {
+    const view = createGalaxyView({ dot: Texture.WHITE });
+    const { stars, shape, spread } = livingOf(24);
+    const now = (SPREAD_FROM + SPREAD_TO) / 2;
+    const reached = stars.filter((star) => (star.reachedAt as number) <= now);
+    const waiting = stars.filter((star) => (star.reachedAt as number) > now);
+    expect(reached.length).toBeGreaterThan(4);
+    expect(waiting.length).toBeGreaterThan(4);
+    view.setStars(stars, shape);
+    view.setLife(spreadNow(spread, now));
+
+    const rises = new Map<string, number[]>();
+    const details = new Set<string>();
+    const fronts: number[] = [];
+    const times: number[] = [];
+    let t = 0;
+    let litEarly = 0;
+    const run = (seconds: number, level: number): void => {
+      for (let i = 0; i < seconds * 20; i++) {
+        t += 1 / 20;
+        view.frame({ ...FRAME, level, dt: 1 / 20, time: t });
+        fronts.push((lightOf(view).uLife as Float32Array)[2] as number);
+        times.push(t);
+        for (const name of names(view)) {
+          const list = rises.get(name.text) ?? [];
+          const was = (name as unknown as { was?: number }).was ?? 0;
+          if (was <= 0.5 && name.alpha > 0.5) list.push(t);
+          (name as unknown as { was?: number }).was = name.alpha;
+          rises.set(name.text, list);
+          if (name.text.includes('DEC') && name.alpha > 0.3) details.add(name.text);
+        }
+        if (t < 0.5) litEarly = Math.max(litEarly, reached.filter((star) => glowOf(view, star.colour).tint === LIFE_GLOW).length);
+      }
+    };
+    run(90, 1);
+
+    // The front went out from life's star to where it is now, never back.
+    expect(fronts[0]).toBeLessThan(0.05);
+    for (let i = 1; i < fronts.length; i++) expect(fronts[i]).toBeGreaterThanOrEqual((fronts[i - 1] as number) - 1e-9);
+    expect(fronts[fronts.length - 1]).toBeCloseTo(spread.reach / 2, 6);
+    // Lit as the front reached them, and they stay lit; the rest keep their own colours.
+    expect(litEarly).toBeLessThanOrEqual(2);
+    for (const star of reached) expect(glowOf(view, star.colour).tint).toBe(LIFE_GLOW);
+    for (const star of waiting) expect(glowOf(view, star.colour).tint).toBe(star.colour);
+    // Each it has reached named once, with the day you made it under; none it has not.
+    for (const star of reached) {
+      expect(rises.get(star.name)).toHaveLength(1);
+      expect(details.has(`RED DWARF · ${star.id} DEC 2026`)).toBe(true);
+    }
+    for (const star of waiting) expect(rises.get(star.name) ?? []).toHaveLength(0);
+    // Never before the front told again has reached it, and in the order life reached them, but
+    // for one that waits a moment for room beside a neighbour reached just before it.
+    const home = stars.find((star) => star.id === spread.origin) as GalaxyStar;
+    for (const star of reached) {
+      const at = times[fronts.findIndex((front) => front >= distanceInDisc(star, home) - 1e-6)] as number;
+      expect(rises.get(star.name)?.[0]).toBeGreaterThanOrEqual(at);
+    }
+    const order = [...reached].sort((a, b) => (a.reachedAt as number) - (b.reachedAt as number));
+    const firsts = order.map((star) => rises.get(star.name)?.[0] ?? Infinity);
+    let inOrder = 0;
+    for (let i = 1; i < firsts.length; i++) if ((firsts[i] as number) >= (firsts[i - 1] as number)) inOrder += 1;
+    expect(inOrder / (firsts.length - 1)).toBeGreaterThan(0.6);
+    expect(names(view).every((name) => name.alpha === 0)).toBe(true);
+
+    // A star reached while the view is watched is lit and named as it is reached.
+    const next = [...waiting].sort((a, b) => (a.reachedAt as number) - (b.reachedAt as number))[0] as GalaxyStar;
+    view.setLife(spreadNow(spread, (next.reachedAt as number) + 1));
+    run(8, 1);
+    expect(rises.get(next.name)).toHaveLength(1);
+    expect(glowOf(view, next.colour).tint).toBe(LIFE_GLOW);
+
+    // Stepping back in, the stars go back to the sky's colours; arriving again, it is told again.
+    run(8, 0.2);
+    expect(glowOf(view, next.colour).tint).toBe(next.colour);
+    run(60, 1);
+    for (const star of reached) expect(rises.get(star.name)).toHaveLength(2);
+    view.destroy();
+  });
+
+  it('under reduced motion, does not tell the front again: what it has reached is lit where it is', () => {
+    const view = createGalaxyView({ dot: Texture.WHITE });
+    const { stars, shape, spread } = livingOf(16);
+    const now = SPREAD_FROM + (SPREAD_TO - SPREAD_FROM) * 0.7;
+    view.setStars(stars, shape);
+    view.setLife(spreadNow(spread, now));
+    const still = { ...FRAME, reducedMotion: true, dt: 1 / 20 };
+    const scales: number[] = [];
+    for (let i = 0; i < 20 * 20; i++) {
+      view.frame({ ...still, time: i });
+      if (i > 5 * 20) scales.push(glowOf(view, (stars[0] as GalaxyStar).colour).scale.x);
+    }
+    const u = lightOf(view);
+    expect((u.uLife as Float32Array)[2]).toBeCloseTo(spread.reach * 0.7, 6);
+    expect(u.uEdge as number).toBeLessThanOrEqual(0.5);
+    // No glint: a lit star's glow settles and holds.
+    expect(Math.max(...scales) - Math.min(...scales)).toBeLessThan(0.02 * Math.max(...scales));
+    for (const star of stars) {
+      expect(glowOf(view, star.colour).tint).toBe((star.reachedAt as number) <= now ? LIFE_GLOW : star.colour);
+    }
+    view.destroy();
+  });
+
+  it('once the front has crossed the whole galaxy, every star is lit and there is no edge left to draw', () => {
+    const view = createGalaxyView({ dot: Texture.WHITE });
+    const { stars, shape, spread } = livingOf(16);
+    view.setStars(stars, shape);
+    view.setLife(spreadNow(spread, SPREAD_TO + 3600));
+    for (let i = 0; i < 60 * 20; i++) view.frame({ ...FRAME, dt: 1 / 20, time: i / 20 });
+    for (const star of stars) expect(glowOf(view, star.colour).tint).toBe(LIFE_GLOW);
+    expect(lightOf(view).uEdge as number).toBeCloseTo(0, 9);
+    expect((lightOf(view).uLife as Float32Array)[2]).toBeCloseTo(spread.reach, 6);
+    view.destroy();
+  });
+
+  it('shrinks to a point as the view steps back to the edge, and is not drawn once it is a few pixels across', () => {
+    const view = createGalaxyView({ dot: Texture.WHITE });
+    const { stars, shape, spread } = livingOf(8);
+    view.setStars(stars, shape);
+    view.setLife(spreadNow(spread, SPREAD_TO));
+    view.frame(FRAME);
+    const fitted = galaxyCamera(FRAME.width, FRAME.height, FRAME.squash).scale;
+    expect(uniformsOf(view).uScale).toBeCloseTo(fitted, 6);
+    view.frame({ ...FRAME, away: 0.5 });
+    expect(uniformsOf(view).uScale).toBeCloseTo(fitted * 0.5, 6);
+    expect(view.back.visible).toBe(true);
+    // Names go as it leaves.
+    for (let i = 0; i < 40; i++) view.frame({ ...FRAME, away: 0.5, dt: 1 / 20 });
+    expect(names(view).every((name) => name.alpha < 0.01)).toBe(true);
+    view.frame({ ...FRAME, away: 2 / fitted });
+    expect(view.back.visible).toBe(false);
+    expect(view.front.visible).toBe(false);
+    view.destroy();
   });
 });
