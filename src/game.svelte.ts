@@ -31,6 +31,7 @@ import {
   stardustCost,
   treeEffects,
   yieldFor,
+  type StarRecord,
   type StardustId,
 } from './sim/sky';
 import { TRAIT_DEFS, capOf, ceilingStageOf } from './sim/clouds';
@@ -87,6 +88,7 @@ import {
   openLifeFork,
   originOf,
   richOffers,
+  whatTheyMade,
   worldReady,
   type LifeForkId,
   type LightId,
@@ -101,6 +103,14 @@ function mixRgb(a: number, b: number, t: number): number {
 
 /** "At the vents in the deep" -> "at the vents in the deep", for the middle of a sentence. */
 const lowerFirst = (text: string): string => text.charAt(0).toLowerCase() + text.slice(1);
+
+/** "Heron", "Heron and Morning", "Heron, Morning and Ember", then "Heron, Morning, Ember and 31 more". */
+function namesOf(stars: readonly StarRecord[], shown = 3): string {
+  const names = stars.map((star) => star.name);
+  if (names.length > shown + 1) return `${names.slice(0, shown).join(', ')} and ${names.length - shown} more`;
+  if (names.length <= 1) return names[0] ?? '';
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
 
 /** Stardust is a counting number, so it is shown as one. */
 function formatStardust(value: number): string {
@@ -411,6 +421,12 @@ export interface LifeRungView {
   current: boolean;
 }
 
+/** One line of what your stars made, for the Journal: "Carbon and nitrogen" and how. */
+export interface MadeView {
+  what: string;
+  how: string;
+}
+
 export interface StarView {
   id: number;
   name: string;
@@ -605,6 +621,11 @@ export interface View {
   richStar: string;
   /** Life's ladder, from First Life to the edge. Empty until there is life. */
   lifeLadder: LifeRungView[];
+  /** Which of your stars made what life is made of: from when a world can be made. Empty before. */
+  made: MadeView[];
+  /** Whether the Journal says that life by a red dwarf is an open question: before a world is
+   *  chosen, and after, for a red dwarf's world. */
+  madeRedDwarf: boolean;
   /** During a run, the world can be visited, and the visit is under way; and the way back, in words. */
   worldVisitAvailable: boolean;
   worldVisit: boolean;
@@ -730,6 +751,8 @@ function emptyView(): View {
     richRun: false,
     richStar: '',
     lifeLadder: [],
+    made: [],
+    madeRedDwarf: false,
     worldVisitAvailable: false,
     worldVisit: false,
     worldBack: '',
@@ -831,6 +854,8 @@ function createGame() {
   let lifeRungSeen = -1;
   /** During a run, a visit to the living world: a visit, not a place, so not saved. */
   let worldVisit = false;
+  /** What your stars made, kept until the sky or life changes. */
+  let madeCache: { key: string; views: MadeView[] } = { key: '', views: [] };
   /** The rich clouds on offer, kept until something they are worked out from changes. */
   let richCache: { key: string; views: RichOfferView[] } = { key: '', views: [] };
   /** Whether the view has stepped back past the sky to its galaxy. A visit, not a place: not saved. */
@@ -1103,6 +1128,46 @@ function createGame() {
       reached: index <= at,
       current: index === at,
     }));
+  }
+
+  /**
+   * What life is made of, and which of your stars made it, from when a world can first be made:
+   * the rich clouds are rich in this. Hydrogen and the rest of the iron are no star's in
+   * particular, so they are said without names.
+   */
+  function madeViews(): MadeView[] {
+    if (state.life === null && state.cloud?.rich !== true && !lifeCanBegin(state)) return [];
+    const key = `${state.sky.length}|${state.life?.star ?? 0}`;
+    if (key === madeCache.key) return madeCache.views;
+    const made = whatTheyMade(state.sky, state.life?.star ?? null);
+    const views: MadeView[] = [
+      { what: 'Hydrogen', how: 'is older than any star. It was made in the first minutes, before there were stars.' },
+    ];
+    if (made.shells.length > 0) {
+      views.push({
+        what: 'Carbon and nitrogen',
+        how:
+          made.shells.length === 1
+            ? `were shed in the shell of ${namesOf(made.shells)}, as it became a white dwarf.`
+            : `were shed in the shells of ${namesOf(made.shells)}, as they became white dwarfs.`,
+      });
+    }
+    if (made.supernovae.length > 0) {
+      views.push({
+        what: 'Oxygen, silicon, sulfur, phosphorus and some of the iron',
+        how: `were made in the ${made.supernovae.length === 1 ? 'supernova' : 'supernovae'} of ${namesOf(made.supernovae)}.`,
+      });
+    }
+    views.push({ what: 'The rest of the iron', how: 'came from white dwarfs that exploded long after they formed.' });
+    if (made.embers.length > 0) {
+      const one = made.embers.length === 1;
+      views.push({
+        what: one ? 'Your red dwarf' : `Your ${made.embers.length} red dwarfs`,
+        how: one ? 'has made nothing yet. No red dwarf has ever died.' : 'have made nothing yet. None has ever died.',
+      });
+    }
+    madeCache = { key, views };
+    return views;
   }
 
   /**
@@ -1700,6 +1765,8 @@ function createGame() {
     // --- life --------------------------------------------------------------------------------
     view.life = lifeView();
     view.lifeLadder = lifeLadderViews();
+    view.made = madeViews();
+    view.madeRedDwarf = view.made.length > 0 && (state.life ? state.life.light === 0 : cloud?.rich !== true || lightOf(cloud) === 0);
     view.richRun = cloud?.rich === true;
     if (worldVisit && (!state.life || !cloud)) worldVisit = false;
     view.worldVisit = worldVisit;

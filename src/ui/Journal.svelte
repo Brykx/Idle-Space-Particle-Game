@@ -3,6 +3,7 @@
   import Stages from './Stages.svelte';
   import Achievements from './Achievements.svelte';
   import Seen from './Seen.svelte';
+  import Made from './Made.svelte';
 
   const { view }: { view: View } = $props();
 </script>
@@ -10,6 +11,7 @@
 <!-- The record: where the ladder goes, what you have done and seen, and how long you have been here. -->
 <section class="journal" data-testid="journal">
   <Stages {view} />
+  <Made {view} />
   <Achievements {view} />
   <Seen {view} />
 

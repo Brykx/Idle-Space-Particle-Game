@@ -81,8 +81,8 @@
     <p class="note">
       Earth's, because Earth's is the only history of life anyone knows. It is not fed and not
       tended: it goes on by itself, there or away, and takes about three weeks from First Life to
-      the edge. The first three billion years pass in about a week, and the last half-billion in
-      more than a week, as the young holes were fed faster.
+      the edge. The first three billion years pass in under five days, and the last half-billion
+      in nine: like the hole's, this ladder slows as it climbs.
     </p>
   {/if}
 </section>

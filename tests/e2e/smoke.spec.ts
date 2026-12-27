@@ -1253,6 +1253,13 @@ test.describe('life', () => {
     await openSheet(page, 'Journal');
     await expect(page.getByTestId('life-ladder').locator('li')).toHaveCount(13);
     await expect(page.getByTestId('life-ladder').locator('li.current')).toContainText('Land');
+    // Which of your stars made what it is made of: not Tern, which is still shining on it.
+    const made = page.getByTestId('made');
+    await expect(made).toContainText('Carbon and nitrogen were shed in the shell of Morning, as it became a white dwarf.');
+    await expect(made).toContainText('in the supernova of Heron.');
+    await expect(made).toContainText('Your red dwarf has made nothing yet.');
+    await expect(made).not.toContainText('Tern');
+    await expect(made).not.toContainText('open question');
     expect(errors, 'nothing thrown').toEqual([]);
   });
 

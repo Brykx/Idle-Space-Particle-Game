@@ -231,8 +231,9 @@
         <p class="blurb">{life.line}</p>
         <p class="detail">{life.blurb}</p>
         <p class="detail">
-          {life.world} by {life.star}, {life.light}. Life began on it on {life.began}, {life.origin}.{#if life.leaves}
-            What eats light is {life.leaves}.{/if}
+          {life.world} by {life.star}, {life.light}. Life began on it on {life.began}, {life.origin}.{life.leaves
+            ? ` What eats light is ${life.leaves}.`
+            : ''}
         </p>
         {#if life.earth}
           <p class="detail">On Earth: {life.earth}.</p>

@@ -29,6 +29,7 @@ import {
   richOffers,
   rungIndexById,
   rungStart,
+  whatTheyMade,
   worldReady,
 } from '../src/sim/life';
 
@@ -361,3 +362,34 @@ describe('life, once it has begun', () => {
     expect(ceilingStageOf(loaded.cloud!)).toBe(PLANET);
   });
 });
+
+describe('what your stars made', () => {
+  const sky = [
+    star(1, 'redDwarf', 'Ember'),
+    star(2, 'orangeDwarf', 'Lark'),
+    star(3, 'yellowDwarf', 'Morning'),
+    star(4, 'whiteStar', 'Wren'),
+    star(5, 'blueWhiteStar', 'Tern'),
+    star(6, 'blueGiant', 'Heron'),
+    star(7, 'blueSupergiant', 'Kestrel'),
+    star(8, 'aStageThisBuildLacks', 'Odd'),
+    star(9, 'orangeDwarf', 'Home'),
+  ];
+  const names = (stars: readonly StarRecord[]) => stars.map((s) => s.name);
+
+  it('sorts each star by how it ended: shells, supernovae, or nothing yet', () => {
+    const made = whatTheyMade(sky, null);
+    expect(names(made.shells)).toEqual(['Lark', 'Morning', 'Wren', 'Tern', 'Home']);
+    expect(names(made.supernovae)).toEqual(['Heron', 'Kestrel']);
+    expect(names(made.embers)).toEqual(['Ember']);
+  });
+
+  it('leaves out the star still shining on the living world, and any it cannot read', () => {
+    const made = whatTheyMade(sky, 9);
+    expect(names(made.shells)).not.toContain('Home');
+    const all = [...made.shells, ...made.supernovae, ...made.embers];
+    expect(names(all)).not.toContain('Odd');
+    expect(all).toHaveLength(7);
+  });
+});
+

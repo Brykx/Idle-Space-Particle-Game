@@ -1,7 +1,7 @@
 import { drawOffers, isSpent, mix, type Cloud } from './clouds';
 import { HOLE_LIMIT, closeFeeding, holeSuns, isFeeding } from './hole';
-import { endWorldRun } from './sky';
-import { stageIndexById } from './stages';
+import { endWorldRun, type StarRecord } from './sky';
+import { stageAt, stageIndexById } from './stages';
 import type { GameState } from './state';
 import { worldOf, type WorldFork } from './system';
 
@@ -97,7 +97,8 @@ export const LIFE_RUNGS: readonly LifeRung[] = [
     kinds: 1e4,
     hours: 48,
     line: 'Cells have started to stay together.',
-    blurb: 'Seaweed first, red, then brown and green. Twice more the world freezes from the poles to the equator, for millions of years at a time, and thaws.',
+    // No colours here or at Land: what eats light here may be purple.
+    blurb: 'Seaweed first, then sponges, then soft things that lie on the sea floor and feed. Twice more the world freezes from the poles to the equator, for millions of years at a time, and thaws.',
   },
   {
     id: 'eyes',
@@ -115,7 +116,7 @@ export const LIFE_RUNGS: readonly LifeRung[] = [
     kinds: 3e5,
     hours: 72,
     line: 'Life has come out of the sea.',
-    blurb: 'Plants first, small and green, then insects, then forests. On Earth, plants are about four fifths of everything alive, by weight.',
+    blurb: 'Plants first, small and low, then insects, then forests. On Earth, plants are about four fifths of everything alive, by weight.',
   },
   {
     id: 'flowers',
@@ -447,3 +448,39 @@ export const LIFE_FORK_WORDS: Record<LifeForkId, { question: string; options: Re
     options: { green: 'Green, by chlorophyll', purple: 'Purple, by retinal' },
   },
 };
+
+/** Which of your stars made what life is made of, sorted by how each one ended. */
+export interface WhatTheyMade {
+  /** The white dwarfs, orange to blue-white: carbon and nitrogen, shed in their shells. */
+  shells: StarRecord[];
+  /** The blue stars' supernovae: oxygen, silicon, sulfur, phosphorus and some of the iron. */
+  supernovae: StarRecord[];
+  /** The red dwarfs, which have made nothing: none has ever died. */
+  embers: StarRecord[];
+}
+
+/**
+ * What each of your stars gave to the clouds, by how it ended.
+ *
+ * This is the real order of things, simplified. The rest of the iron came from white dwarfs
+ * that exploded long after they formed, and the hydrogen from the first minutes, before any
+ * star. The life star is left out: it has given nothing back yet, and it is still shining on
+ * its world. A star from a build with a stage this one lacks is left out too, rather than
+ * guessed at.
+ */
+export function whatTheyMade(sky: readonly StarRecord[], lifeStar: number | null): WhatTheyMade {
+  const made: WhatTheyMade = { shells: [], supernovae: [], embers: [] };
+  for (const star of sky) {
+    if (star.id === lifeStar) continue;
+    let fate: string | undefined;
+    try {
+      fate = stageAt(stageIndexById(star.stage)).fate;
+    } catch {
+      continue;
+    }
+    if (fate === 'nebula') made.shells.push(star);
+    else if (fate === 'supernova') made.supernovae.push(star);
+    else if (fate === 'ember') made.embers.push(star);
+  }
+  return made;
+}
