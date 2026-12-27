@@ -81,12 +81,15 @@ const lifeCutoff = (light: number) => 560 + 120 * Math.round(clamp(light, 0, 2, 
 const LIFE_BREATH = 150;
 /** Seconds the drone takes to come back in D♭ under First Life's bell, when it had to be retuned first. */
 const ALIVE_RETURN = 6;
+/** A world just alive, as First Life's turn hears it until it is told which world it is. */
+const JUST_ALIVE: LifeSound = { ladder: 0, kinds: 1, world: 'ocean', light: 1 };
 
 /**
  * The chord that grows, one voice for each order of magnitude of kinds of life, as degrees of
  * life's scale over its root (`lifePitch`). From the bottom up, the way the sky's chord in the
  * far future empties from the top down: D♭4, then its fifth, its octave, the third that makes
- * it major, and the sixth and ninth that colour it — the order a string's overtones come in.
+ * it major, the fifth again, and the sixth and ninth that colour it. That is the order a
+ * string's overtones come in, with the sixth standing in for the seventh, which is not in the key.
  */
 const LIFE_CHORD = [10, 13, 15, 17, 18, 19, 21];
 /** One voice of the chord at its fullest: a pair of sines, each carrying half of it. */
@@ -189,9 +192,9 @@ const DUSK_PAN = -0.35;
 const WORLD_NOISE_BELOW = 1100;
 
 /**
- * The world's water and wind: where each band is, how loud, and how it swells. Each swell is
- * [period in seconds, depth, and how far it brightens the band in Hz]: the sea's waves and the
- * slower sets they come in; the wind's gusts, and a slower rise and fall under them.
+ * The world's water and wind: where each band is, how loud, and how it swells: the sea's waves,
+ * and the wind's gusts; and under them a slower rise and fall, which is the drone's own breath,
+ * so the world and its drone breathe together.
  */
 interface Swell {
   period: number;
@@ -207,7 +210,8 @@ interface Weather {
   q: number;
   rest: number;
   level: number;
-  swells: readonly Swell[];
+  swell: Swell;
+  breath: { depth: number; brighten: number };
 }
 export const SEA: Weather = {
   floor: 110,
@@ -215,10 +219,8 @@ export const SEA: Weather = {
   q: 0.5,
   rest: 0.6,
   level: 0.45,
-  swells: [
-    { period: 10.3, depth: 0.25, brighten: 260, breaking: true },
-    { period: 43, depth: 0.08, brighten: 0, breaking: false },
-  ],
+  swell: { period: 10.3, depth: 0.25, brighten: 260, breaking: true },
+  breath: { depth: 0.08, brighten: 0 },
 };
 export const WIND: Weather = {
   floor: 150,
@@ -226,10 +228,8 @@ export const WIND: Weather = {
   q: 1.4,
   rest: 0.55,
   level: 0.38,
-  swells: [
-    { period: 13.7, depth: 0.25, brighten: 170, breaking: false },
-    { period: 37, depth: 0.15, brighten: 60, breaking: false },
-  ],
+  swell: { period: 13.7, depth: 0.25, brighten: 170, breaking: false },
+  breath: { depth: 0.15, brighten: 60 },
 };
 
 /**
@@ -296,9 +296,11 @@ export interface DroneState {
    */
   hole?: HoleSound;
   /**
-   * The living world in the middle, between stars, from First Life on. While there is one the
-   * key is D♭ major, on the hole's own five notes, and the world is heard as section 11 of
-   * docs/life.md says.
+   * The living world in the middle, from First Life on: between stars, or visited during a run.
+   * While there is one the key is D♭ major, on the hole's own five notes, whatever `hole` says,
+   * and the drone is there whatever `present` says; and the world is heard as section 11 of
+   * docs/life.md says. Into it and out of it the drone is cut and retuned unheard, as a change
+   * of scene, rather than heard sliding from key to key.
    */
   life?: LifeSound;
 }
@@ -1134,12 +1136,12 @@ export function buildVoice(ctx: BaseAudioContext, destination: AudioNode): Voice
   }
 
   /**
-   * The drone as `current` asks for it, from `at`, in whatever key `root` and `voicing` now
-   * say: every partial at its level, tuned, over about `seconds`. `unheard` takes the drone
-   * away for a moment first and retunes it while nothing of it can be heard, then brings it
-   * back slowly, so a key that changes at once is never heard sliding.
+   * The drone as `state` asks for it, from `at`, in whatever key `root` and `voicing` now say:
+   * every partial at its level, tuned, over about `seconds`. `unheard` takes the drone away for
+   * a moment first and retunes it while nothing of it can be heard, then brings it back slowly,
+   * so a key that changes at once is never heard sliding.
    */
-  function restore(at: number, seconds: number, unheard: boolean): void {
+  function restore(at: number, seconds: number, unheard: boolean, state = current): void {
     const retuned = at + 0.3;
     if (unheard) {
       hold(body.gain, at);
@@ -1157,12 +1159,12 @@ export function buildVoice(ctx: BaseAudioContext, destination: AudioNode): Voice
       change(p.osc.frequency, root * ratioOf(p));
       change(p.gain.gain, levelOf(p));
     }
-    change(upper.gain, upperLevel(current));
+    change(upper.gain, upperLevel(state));
     hold(filter.frequency, at);
-    filter.frequency.setTargetAtTime(cutoff(current), at, seconds / 3);
+    filter.frequency.setTargetAtTime(cutoff(state), at, seconds / 3);
     hold(lfoDepth.gain, at);
-    lfoDepth.gain.setTargetAtTime(lfoRange(current), at, seconds / 3);
-    droneGain.gain.setTargetAtTime(isPresent(current) ? 0.55 : 0.04, at, 2);
+    lfoDepth.gain.setTargetAtTime(lfoRange(state), at, seconds / 3);
+    droneGain.gain.setTargetAtTime(isPresent(state) ? 0.55 : 0.04, at, 2);
   }
 
   // --- the living world -----------------------------------------------------------------
@@ -1175,6 +1177,8 @@ export function buildVoice(ctx: BaseAudioContext, destination: AudioNode): Voice
     /** Everything the world plays goes through this, so it can come and go as one. */
     bus: GainNode;
     sources: AudioScheduledSourceNode[];
+    /** What the drone's own breath feeds, to let go of with the world. */
+    taps: AudioNode[];
     /** The chord's voices, each made when its order of magnitude begins to fill. */
     chord: Array<GainNode | undefined>;
     /** The chorus, once there is land: where its swell is, and each song's level as it comes in. */
@@ -1209,32 +1213,42 @@ export function buildVoice(ctx: BaseAudioContext, destination: AudioNode): Voice
     band.type = 'lowpass';
     band.frequency.value = shape.centre;
     band.Q.value = shape.q;
-    const swell = ctx.createGain();
-    swell.gain.value = shape.rest;
-    const level = ctx.createGain();
     // White noise spreads its power up to Nyquist, so this keeps it as loud at any sample rate.
-    level.gain.value = shape.level * Math.sqrt(ctx.sampleRate / 44100);
-    source.connect(floor).connect(band).connect(swell).connect(level).connect(w.bus);
-    for (const { period, depth, brighten, breaking } of shape.swells) {
-      const lfo = ctx.createOscillator();
-      lfo.frequency.value = 1 / period;
-      if (breaking) {
-        const { real, imag } = breakerHarmonics();
-        lfo.setPeriodicWave(ctx.createPeriodicWave(real, imag, { disableNormalization: true }));
-      }
+    const level = shape.level * Math.sqrt(ctx.sampleRate / 44100);
+    const swell = ctx.createGain();
+    swell.gain.value = shape.rest * level;
+    source.connect(floor).connect(band).connect(swell).connect(w.bus);
+    /** A slow wave into the swell's level, and into how bright the band is. */
+    const drive = (from: AudioNode, depth: number, brighten: number): AudioNode[] => {
+      const into: AudioNode[] = [];
       const d = ctx.createGain();
-      d.gain.value = depth;
-      lfo.connect(d).connect(swell.gain);
+      d.gain.value = depth * level;
+      from.connect(d).connect(swell.gain);
+      into.push(d);
       if (brighten > 0) {
         const b = ctx.createGain();
         b.gain.value = brighten;
-        lfo.connect(b).connect(band.frequency);
+        from.connect(b).connect(band.frequency);
+        into.push(b);
       }
-      lfo.start(at);
-      w.sources.push(lfo);
+      return into;
+    };
+    const waves = ctx.createOscillator();
+    waves.frequency.value = 1 / shape.swell.period;
+    if (shape.swell.breaking) {
+      const { real, imag } = breakerHarmonics();
+      waves.setPeriodicWave(ctx.createPeriodicWave(real, imag, { disableNormalization: true }));
     }
+    drive(waves, shape.swell.depth, shape.swell.brighten);
+    w.taps.push(...drive(lfo, shape.breath.depth, shape.breath.brighten));
+    waves.start(at);
     source.start(at);
-    w.sources.push(source);
+    // Once the world is let go and has stopped, nothing of it stays connected.
+    source.onended = () => {
+      for (const tap of w.taps) tap.disconnect();
+      w.bus.disconnect();
+    };
+    w.sources.push(waves, source);
   }
 
   /** One voice of the chord: a pair of sines a cent or so apart, each pair beating at its own slow rate. */
@@ -1347,7 +1361,7 @@ export function buildVoice(ctx: BaseAudioContext, destination: AudioNode): Voice
       bus.gain.setValueAtTime(0, at);
       bus.gain.setTargetAtTime(1, at, 3);
       bus.connect(body);
-      world = { kind, light, bus, sources: [], chord: [], chorus: null, songs: [] };
+      world = { kind, light, bus, sources: [], taps: [], chord: [], chorus: null, songs: [] };
       water(world, at);
     }
     const w = world;
@@ -1694,9 +1708,10 @@ export function buildVoice(ctx: BaseAudioContext, destination: AudioNode): Voice
       lifeMomentAt = -Infinity;
       endRound(at, 1.5);
       // Life's key, whatever the drone was in. Where it is not there yet, it gets there unheard.
+      // And a living world's drone, whether or not `setState` has said so yet: it will.
       root = LIFE_ROOT;
       voicing = 'life';
-      restore(at, turned ? 3 : ALIVE_RETURN, !turned);
+      restore(at, turned ? 3 : ALIVE_RETURN, !turned, current.life ? current : { ...current, life: JUST_ALIVE });
       lifeKeyFrom = Math.min(lifeKeyFrom, turned ? at : at + 0.3);
       lifeBell(at);
     },
@@ -1888,11 +1903,17 @@ export interface Ambience {
    */
   cancelCollapse(): void;
   /**
-   * First Life: call as its moment begins. The drone thins to one note and the key turns to D♭;
-   * a phrase, then the phrase over itself, a round, settling into the drone by the turn.
+   * First Life: call as its moment begins, while the drone is still the run's. It thins to one
+   * note and the key turns to D♭; a phrase, then the phrase over itself, a round, settling into
+   * the drone by the turn. Until `alive` or `cancelFirstLife`, the drone keeps to its own course
+   * whatever `setState` says, as it does through a collapse.
    */
   firstLife(): void;
-  /** First Life's turn, at twenty-four seconds, or at once when it began unwatched: its bell. */
+  /**
+   * First Life's turn, at twenty-four seconds, or at once when it began unwatched: its bell, and
+   * the drone in D♭, retuned unheard under the bell if it was not in D♭ yet. Tell `setState`
+   * the world is alive just before or just after; either way round is the same.
+   */
   alive(): void;
   /** A First Life that will not turn after all: back to the drone at once, with no bell. */
   cancelFirstLife(): void;
@@ -2304,8 +2325,8 @@ function swellWindows(swell: Swell, waves: number): { start: number; windows: Re
   const around = (t: number): [number, number] => [t - 0.8, t + 0.8];
   return { start, windows: { crest: around(darkest - apart / 2), trough: around(darkest + apart / 2) } };
 }
-const OCEAN_SWELL = swellWindows(SEA.swells[0] as Swell, 1);
-const DESERT_SWELL = swellWindows(WIND.swells[0] as Swell, 1);
+const OCEAN_SWELL = swellWindows(SEA.swell, 1);
+const DESERT_SWELL = swellWindows(WIND.swell, 1);
 
 /** The quanta a hole would give off between `from` and `to`, drawn as the live clock draws them. */
 function quantaTimes(orders: number, from: number, to: number, seed: number): number[] {
@@ -2477,14 +2498,15 @@ const SCRIPTS: Record<AmbienceScenario, Script> = {
     windows: { before: [5, 8], one: [11.5, 13.8], phrase: [14, 18], round: [20, 27], settle: [29.5, 31.8], bell: [32, 34.5], after: [37, 40] },
   },
 
-  // First Life unwatched: the bell, and the drone in D♭ from the run's own key.
+  // First Life unwatched: the bell, and the drone in D♭ from the run's own key. Told it is alive
+  // a quarter of a second after the bell, where firstLife tells it just before: either will do.
   alive: {
     seconds: 16,
     play(voice) {
       voice.setState(planet(), 0);
       voice.setLevel(1, 0);
-      voice.setState(living(0, 1), 8);
       voice.alive(8);
+      voice.setState(living(0, 1), 8.25);
     },
     windows: { before: [6, 8], bell: [8, 10.5], after: [13.5, 16] },
   },
