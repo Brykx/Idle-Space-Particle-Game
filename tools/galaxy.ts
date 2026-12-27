@@ -4,11 +4,13 @@ import { createSky } from '../src/render/sky';
 import { makeEcho, makeRing } from '../src/render/nebula';
 import {
   createGalaxyView,
+  galaxyCamera,
   populationSize,
   skyAlphaAt,
   stepGalaxyLevel,
   type GalaxyStar,
 } from '../src/render/galaxyView';
+import { EDGE_SECONDS, createEdgeView, edgeAway, edgeFade, edgePopulationSize, stepEdge } from '../src/render/edgeView';
 import { galaxyOf } from '../src/sim/galaxy';
 import type { Life } from '../src/sim/life';
 import { SPREAD_FROM, SPREAD_TO, spreadNow, spreadOf, starsReached, type Spread } from '../src/sim/spread';
@@ -43,9 +45,14 @@ import type { StarRecord } from '../src/sim/sky';
  *   &lifeSpeed=1   life's clock, in seconds for each second here: 2000 to watch the front go out
  *   &late=3        that many stars made after life's, the newest of them a few minutes ago
  *
+ * And the edge, the last step back, past the galaxy to everything that can be seen:
+ *
+ *   &edge          step back to it once the galaxy has arrived; `&edge=4` that many seconds later
+ *   &edgeT=30      hold the edge's clock there, in seconds of its going out (about 38 in all)
+ *
  * For scripted screenshots, `window.galaxy` has `setLevel(level)`, which holds the view at a
- * level, `setLifeHours(hours)`, which sets life's clock, and `stats()`, the frame times since
- * the last call.
+ * level, `setLifeHours(hours)`, which sets life's clock, `setEdge(open)` and `holdEdge(t)`, and
+ * `stats()`, the frame times since the last call.
  */
 
 const parent = document.getElementById('field') as HTMLElement;
@@ -171,6 +178,7 @@ const stars: GalaxyStar[] = galaxy.stars.map((place, i) => ({
 
 const view = createGalaxyView({ dot: textures.glow });
 view.setStars(stars, galaxy.shape);
+const edge = createEdgeView({ dot: textures.glow });
 
 const sky = params.has('sky')
   ? createSky({ star: textures.particles.star, glow: textures.glow, ring: makeRing(0.03), echo: makeEcho() })
@@ -193,7 +201,7 @@ const ring = new Graphics().circle(0, 0, HOLE_BUILT * 1.04).stroke({ width: 6, c
 hole.addChild(shadow, ring);
 
 if (sky) app.stage.addChild(sky.view);
-app.stage.addChild(view.back, hole, view.front);
+app.stage.addChild(edge.back, view.back, hole, view.front, edge.front);
 if (sky) app.stage.addChild(sky.overlay);
 
 function layout(): void {
@@ -211,6 +219,14 @@ let open = true;
 let time = Number(params.get('t') ?? 0);
 let elapsed = 0;
 const backAt = params.get('back') === null ? Infinity : Number(params.get('back'));
+const edgeParam = params.get('edge');
+/** Seconds after the galaxy arrives to step back to the edge, or never. */
+const edgeAfter = edgeParam === null ? Infinity : Number(edgeParam || 0);
+const heldEdge = params.get('edgeT');
+let edgeT = heldEdge === null ? 0 : Number(heldEdge);
+let edgeHeld = heldEdge !== null;
+let edgeOpen = false;
+let arrivedFor = 0;
 let frames: number[] = [];
 /** Milliseconds the view's own frame takes, each frame. */
 let spent: number[] = [];
@@ -229,7 +245,11 @@ app.ticker.add(() => {
   const dt = Math.min(wall, 0.25);
   elapsed += dt;
   if (elapsed > backAt) open = false;
-  if (!holding) level = stepGalaxyLevel(level, open, dt, reduced);
+  // The galaxy holds while the edge is out, and the edge only goes out from an arrived galaxy.
+  if (!holding) level = stepGalaxyLevel(level, open || edgeT > 0, dt, reduced);
+  arrivedFor = level >= 1 ? arrivedFor + dt : 0;
+  if (arrivedFor > edgeAfter && open) edgeOpen = true;
+  if (!edgeHeld) edgeT = stepEdge(edgeT, edgeOpen && open && level >= 1, dt, reduced);
   if (!reduced) time += dt * speed;
   lifeClock += dt * lifeSpeed;
   if (spread) view.setLife(spreadNow(spread, lifeClock));
@@ -240,8 +260,11 @@ app.ticker.add(() => {
   // The hole shrinks to the galaxy's nucleus as the view steps back: the main line decides how.
   const near = Math.min(width, height) * 0.055;
   const far = Number(params.get('hole') ?? 3);
-  const holeRadius = near + (far - near) * smooth(level / 0.7);
+  const fitted = galaxyCamera(width, height, Number(params.get('squash') ?? 0.424));
+  const away = edgeAway(edgeT, width, height, fitted.scale, reduced);
+  const holeRadius = (near + (far - near) * smooth(level / 0.7)) * away;
   hole.position.set(centreX, centreY);
+  hole.alpha = edgeFade(edgeT, reduced);
   hole.scale.set(holeRadius / HOLE_BUILT);
 
   if (sky) {
@@ -261,12 +284,16 @@ app.ticker.add(() => {
     dt,
     reducedMotion: reduced,
     holeRadius,
+    away,
+    fade: edgeFade(edgeT, reduced),
   });
+  edge.frame({ t: edgeT, centreX, centreY, width, height, camera: fitted, dt, reducedMotion: reduced });
   spent.push(performance.now() - began);
 
   const places = spread ? starsReached(spread, lifeClock) : null;
   const lifeWords = places ? `  ·  life ${(lifeClock / 3600).toFixed(1)} h, on ${places.reached} of ${places.total}` : '';
-  label.textContent = `Its galaxy  ·  level ${level.toFixed(2)}  ·  ${count} stars  ·  ${populationSize(width, height)} made up${lifeWords}${reduced ? '  ·  reduced motion' : ''}`;
+  const edgeWords = edgeT > 0 ? `  ·  edge ${edgeT.toFixed(1)} of ${EDGE_SECONDS.toFixed(1)} s, ${edgePopulationSize(width, height)} points` : '';
+  label.textContent = `Its galaxy  ·  level ${level.toFixed(2)}  ·  ${count} stars  ·  ${populationSize(width, height)} made up${lifeWords}${edgeWords}${reduced ? '  ·  reduced motion' : ''}`;
 });
 
 (window as unknown as { galaxy: unknown }).galaxy = {
@@ -279,6 +306,17 @@ app.ticker.add(() => {
   release(): void {
     holding = false;
   },
+  /** Step back to the edge, or come back in. */
+  setEdge(next: boolean): void {
+    edgeHeld = false;
+    edgeOpen = next;
+  },
+  /** Hold the edge's clock at `t` seconds of its going out. */
+  holdEdge(t: number): void {
+    edgeHeld = true;
+    edgeT = t;
+  },
+  edgeT: (): number => edgeT,
   /** Life's clock, in hours since First Life. */
   setLifeHours(hours: number): void {
     lifeClock = hours * 3600;

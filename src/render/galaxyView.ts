@@ -87,6 +87,8 @@ export interface GalaxyViewFrame {
    * stepping back past it to the edge, it shrinks to a point among its neighbours.
    */
   away?: number;
+  /** How much of it to draw, 1 or left out as it always is: under reduced motion the edge dissolves in over it. */
+  fade?: number;
 }
 
 export interface GalaxyViewLayer {
@@ -925,7 +927,7 @@ export function createGalaxyView(textures: { dot: Texture }): GalaxyViewLayer {
       // it is a few pixels across the edge draws it as one, and none of this is drawn at all.
       const away = clamp(Number.isFinite(f.away) ? (f.away as number) : 1, 0, 1);
       const fitted = galaxyCamera(f.width, f.height, f.squash);
-      const small = smoothstep(GONE_PX, FADE_PX, fitted.scale * away);
+      const small = smoothstep(GONE_PX, FADE_PX, fitted.scale * away) * clamp01(Number.isFinite(f.fade) ? (f.fade as number) : 1);
       const shown = reveal > 0.001 && small > 0.001;
       back.visible = front.visible = shown;
       if (reveal < LEFT) {
