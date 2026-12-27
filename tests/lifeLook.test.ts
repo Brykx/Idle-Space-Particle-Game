@@ -103,8 +103,9 @@ describe('the freezes', () => {
 });
 
 describe('the light of its star', () => {
-  it('leaves white light exactly as it was', () => {
-    expect(sunLight(0xffffff)).toEqual([1, 1, 1]);
+  it('takes a yellow dwarf as nearly white, as an eye that grew up under one does', () => {
+    const yellow = sunLight(stageAt(lightStage(2)).look.core);
+    for (const v of yellow) expect(v).toBeGreaterThan(0.9);
   });
 
   it('is warmer the cooler the star, and never dark', () => {

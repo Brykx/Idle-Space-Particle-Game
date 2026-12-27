@@ -1,4 +1,5 @@
-import { rungIndexById, rungStart } from '../sim/life';
+import { lightStage, rungIndexById, rungStart } from '../sim/life';
+import { stageAt } from '../sim/stages';
 
 /**
  * What life does to the look of its world, rung by rung: plain numbers and colours, a function
@@ -84,11 +85,21 @@ const mixRgb = (a: number, b: number, t: number): number => {
 const SUN_HUE = 0.6;
 
 /**
+ * And the eye is adapted to our own Sun, a yellow dwarf, whose light we call white. So colours
+ * are taken against a white halfway to it: a yellow dwarf's world is a touch golden, as the game
+ * says it is, and not the yellow its star is drawn.
+ */
+const WHITE_POINT = (() => {
+  const sun = unpackRgb(stageAt(lightStage(2)).look.core);
+  return sun.map((c) => 0.5 + 0.5 * c) as Rgb;
+})();
+
+/**
  * The colour of the light that falls on things from a star of this core colour, brightest
- * channel 1. White light stays exactly white, so leaving it out changes nothing.
+ * channel 1.
  */
 export function sunLight(core: number): Rgb {
-  const [r, g, b] = unpackRgb(core);
+  const [r, g, b] = unpackRgb(core).map((c, i) => c / WHITE_POINT[i]!) as Rgb;
   const top = Math.max(r, g, b, 1e-6);
   return [1 + (r / top - 1) * SUN_HUE, 1 + (g / top - 1) * SUN_HUE, 1 + (b / top - 1) * SUN_HUE];
 }
@@ -101,7 +112,7 @@ export function sunLight(core: number): Rgb {
  * sheen this strong in the shallows, this far round where it began. So the turn is not a pop.
  */
 export const FIRST_LIFE_GLINTS = 4;
-export const FIRST_LIFE_SHEEN = 0.3;
+export const FIRST_LIFE_SHEEN = 0.45;
 export const FIRST_LIFE_REACH = 0.25;
 /** The glints' colour, unless the moment said otherwise: the game's. */
 export const FIRST_GLINT = 0xbfeee0;

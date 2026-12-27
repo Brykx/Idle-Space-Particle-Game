@@ -107,6 +107,11 @@ uniform float uEdge;
 uniform float uExtent;
 uniform vec3 uTint;
 uniform float uSeed;
+/**
+ * The colour of the light that falls on a body from outside, brightest channel 1: white, or a
+ * rich cloud's star's, which is out of view beside its world and lights the world and its rocks.
+ */
+uniform vec3 uSun;
 
 // The signature moments. Each kind reads only its own, and at rest each is at the value that
 // leaves the body exactly as it always was.
@@ -378,7 +383,7 @@ vec4 shade(vec2 p, float d) {
   float ao = 0.70 + 0.30 * smoothstep(-0.45, 0.50, h);
 
   vec3 albedo = mix(uTint * 0.52, uTint * 1.08 + vec3(0.04), fbm3(b * 9.0));
-  vec3 col = albedo * (diff * ao + NIGHT * ao);
+  vec3 col = albedo * (diff * ao * uSun + NIGHT * ao);
   col += uFlash * 0.30 * albedo;
 
   // Pulling itself round melts it. The heat shows first along the creases, where the crust is
@@ -394,8 +399,69 @@ vec4 shade(vec2 p, float d) {
 }
 `;
 
-/** A world: ocean, land, ice where it is cold, and weather on its own clock. */
+/**
+ * A world: ocean, land, ice where it is cold, and weather on its own clock. And, once there is
+ * life on it, what life does to a world as seen from space: a few layers, each at rest until its
+ * rung, and none of them read at all on a world with none.
+ */
 const WORLD = `
+/** Where its coasts are: an offset into the noise, by its seed. 0 is the world it always was. */
+uniform float uLand;
+/**
+ * 1 when life's own clock holds the ground's turn, at \`uTurn\` radians, so a red dwarf's world
+ * can come to face its star for good; 0 when it turns on the field's clock, as every body does.
+ */
+uniform float uHeld;
+uniform float uTurn;
+/** Whether there is any life to draw. 0 skips everything below. */
+uniform float uLife;
+/** First Life's glints: where each is, in body space, and how bright, 0 for none. */
+uniform vec4 uGlint[16];
+uniform vec3 uGlintColour;
+/** Where life began, in body space, and how far round it the sheen in the shallows has spread. */
+uniform vec3 uSite;
+uniform float uReach;
+uniform float uSheen;
+uniform vec3 uSheenColour;
+/** Mats along every coast, the colour of what eats light. */
+uniform float uMats;
+uniform vec3 uMatsColour;
+/** The orange haze of methane, and the clear air with its blue limb after it. */
+uniform float uHaze;
+uniform vec3 uHazeColour;
+uniform float uClear;
+/** The land rusting; the seas deepening; weed and reefs in the shallows. */
+uniform float uRust;
+uniform float uDeep;
+uniform float uWeed;
+uniform float uReefs;
+/** The freezes: 0 the ice as ever, 1 to the equator. */
+uniform float uIce;
+/** Cover on the land, how far from the coasts; the forests; the flowers; and their colours. */
+uniform float uCover;
+uniform float uForest;
+uniform float uFlowers;
+uniform vec3 uLeafColour;
+uniform vec3 uForestColour;
+/** On the night side: fire, and then lights along the coasts and rivers. */
+uniform float uFire;
+uniform float uLights;
+/** How far it has come to face its star for good; the season, and how fast it is turning. */
+uniform float uLock;
+uniform float uSeason;
+uniform float uTurning;
+
+/** A sparse scatter of small soft points fixed to the surface, about \`size\` of a cell across. */
+float specks(vec3 b, float cells, float chance, float size) {
+  vec3 q = b * cells;
+  vec3 id = floor(q);
+  float h = hash(id + vec3(uLand));
+  if (h > chance) return 0.0;
+  vec3 at = vec3(hash(id + vec3(3.1, 0.7, 5.3)), hash(id + vec3(1.9, 4.4, 0.2)), hash(id + vec3(6.6, 2.8, 3.9)));
+  float r = length(fract(q) - (0.2 + 0.6 * at));
+  return 1.0 - smoothstep(size * 0.35, size, r);
+}
+
 vec4 shade(vec2 p, float d) {
   vec3 n = sphereNormal(p, min(d, 1.0));
   float mu = max(n.z, 0.0);
@@ -404,58 +470,176 @@ vec4 shade(vec2 p, float d) {
   // Air reaches past the ground, so the glow is computed everywhere and the surface only
   // inside the limb. It is brightest where you are looking through the most lit atmosphere.
   float t = max(0.0, d - 1.0);
-  float air = exp(-t * 10.0);
+  // A hazy sky is a deeper one.
+  float air = exp(-t * 10.0 / (1.0 + 0.5 * uHaze * uLife));
   vec3 sky = mix(uTint * 0.5, vec3(0.42, 0.62, 0.95), 0.62);
+  if (uLife > 0.0) {
+    // Oxygen clears the air, and clear air scatters blue: the limb Earth has. Before it, a haze
+    // of methane, orange, as Titan's is (Arney 2016).
+    sky = mix(sky, vec3(0.26, 0.52, 1.0), uClear * 0.55);
+    sky = mix(sky, uHazeColour, uHaze * 0.8);
+  }
+  // The air is lit by the star, so it is the star's colour too.
+  sky *= uSun;
   vec3 glow = sky * air * (0.10 + 0.95 * smoothstep(-0.28, 0.55, ndl));
 
   float cov = disc(d, 1.0);
   if (cov <= 0.0) return vec4(glow, air * 0.55);
 
-  mat3 M = toBody(${turn('world')});
+  mat3 M = toBodyAt(${glslFloat(SPIN.world[0])} * (1.0 - uHeld), ${glslFloat(SPIN.world[1])}, mix(uSeed, uTurn, uHeld));
   vec3 b = M * n;
   float lat = abs(b.y);
+  vec3 Lb = M * LIGHT;
+  float place = uSeed + uLand;
 
   // The fork: an ocean world raises the sea until only the high ground is left, and a desert
   // drains it to a few basins, dries the land to sand and stone, and thins the ice and cloud.
-  float land = fbm4(b * 2.1 + vec3(uSeed));
+  float land = fbm4(b * 2.1 + vec3(place));
   float shelf = smoothstep(0.46 + uSea, 0.51 + uSea, land);
   float high = smoothstep(0.58 + uSea * 0.5, 0.74 + uSea * 0.5, land);
+  float shoal = smoothstep(0.40 + uSea, 0.48 + uSea, land);
 
   vec3 deepSea = uTint * 0.30 + vec3(0.01, 0.05, 0.13);
   vec3 shallow = uTint * 0.52 + vec3(0.02, 0.12, 0.18);
   vec3 soil = mix(uTint * 0.70 + vec3(0.09, 0.09, 0.02), vec3(0.74, 0.57, 0.36), uArid);
   vec3 stone = mix(uTint * 0.60 + vec3(0.06, 0.05, 0.04), vec3(0.56, 0.40, 0.28), uArid);
-  soil = mix(soil, stone, uArid * smoothstep(0.35, 0.75, fbm3(b * 6.0 + vec3(uSeed))) * 0.6);
-  vec3 ground = mix(mix(deepSea, shallow, smoothstep(0.40 + uSea, 0.48 + uSea, land)), mix(soil, stone, high), shelf);
+  soil = mix(soil, stone, uArid * smoothstep(0.35, 0.75, fbm3(b * 6.0 + vec3(place))) * 0.6);
+
+  // What decides where the ice is: latitude on a world that turns, and on one that faces its
+  // star for good, how far a place is from under it. Its night side freezes, and its day side
+  // keeps one round open sea, an eyeball looking at its star.
+  float cold = lat;
+  float iceLine = 0.62;
+  float snow = 0.0;
+  // How near a place is to water, on land: the coasts, and up the rivers.
+  float inland = land - (0.485 + uSea);
+  float river = 0.0;
+  if (uLife > 0.0) {
+    cold = mix(lat, 1.0 - max(dot(b, Lb), 0.0), uLock);
+    // The freezes bring the ice down to the equator, and the seasons move it: further towards
+    // the equator in a hemisphere's winter, back in its summer.
+    // Which hemisphere: +1 the one whose pole is up the screen, eased across the equator.
+    float hemi = -clamp(b.y * 3.0, -1.0, 1.0);
+    float summer = uSeason * hemi;
+    iceLine = mix(0.62, -0.32, smoothstep(0.0, 0.85, uIce)) + 0.06 * summer;
+    // Snow on land reaches further than the sea ice, in winter.
+    snow = shelf * max(0.0, -summer) * smoothstep(iceLine - 0.2, iceLine, cold) * 0.7;
+    river = smoothstep(0.80, 0.96, crease(b * 6.2 + vec3(place * 1.3))) * (1.0 - high) * shelf;
+
+    // The seas: a sheen where life began, spreading until it is in every shallow sea; then mats
+    // the colour of what eats light along every coast, with mounds of it at the shore; the open
+    // sea deepening; weed in the shallows, red, brown and green; reefs on the warm shelves.
+    float wet = shoal * (1.0 - shelf);
+    float shore = wet * smoothstep(0.44 + uSea, 0.485 + uSea, land);
+    float from = acos(clamp(dot(b, uSite), -1.0, 1.0));
+    float reach = uReach * (0.8 + 0.4 * noise(b * 7.0 + vec3(place)));
+    // The sheen is a film on the water: it takes its colour, and catches the light.
+    float sheen = clamp(uSheen * (1.0 - smoothstep(reach * 0.6, reach, from)) * (wet + shore * 0.5) * 1.3, 0.0, 1.0);
+    shallow = mix(shallow, uSheenColour * 0.8, sheen * 0.75);
+    shallow = mix(shallow, uMatsColour, uMats * (0.38 + 0.4 * smoothstep(0.44 + uSea, 0.48 + uSea, land)));
+    deepSea = mix(deepSea, vec3(0.010, 0.040, 0.150), uDeep * 0.75);
+    float weed = fbm3(b * 13.0 + vec3(place * 1.7));
+    vec3 weedColour = mix(mix(vec3(0.34, 0.12, 0.09), vec3(0.32, 0.24, 0.09), smoothstep(0.35, 0.55, weed)), uMatsColour, smoothstep(0.55, 0.75, weed));
+    shallow = mix(shallow, weedColour, uWeed * smoothstep(0.38, 0.62, weed) * 0.45);
+    float reef = (1.0 - smoothstep(0.0, 0.012, abs(land - (0.425 + uSea)))) * (1.0 - smoothstep(0.30, 0.50, lat));
+    shallow = mix(shallow, vec3(0.44, 0.84, 0.80), uReefs * reef * smoothstep(0.4, 0.6, noise(b * 19.0 + vec3(place))) * 0.6);
+    // Busy seas: the open ocean mottled with what lives in it.
+    deepSea *= 1.0 + uReefs * 0.10 * (fbm3(b * 5.0 + vec3(place * 2.3)) - 0.5);
+    // Oxygen rusts the land, as it rusted Earth's.
+    vec3 rust = vec3(0.56, 0.31, 0.20);
+    soil = mix(soil, rust, uRust * 0.38);
+    stone = mix(stone, rust * 0.85, uRust * 0.22);
+    shallow = mix(shallow, uMatsColour * 0.55, uMats * 0.6 * smoothstep(0.7, 0.85, noise(b * 34.0 + vec3(place))) * shore);
+  }
+  vec3 ground = mix(mix(deepSea, shallow, shoal), mix(soil, stone, high), shelf);
+
+  if (uLife > 0.0 && uCover > 0.0) {
+    // Cover, from the coasts and up the rivers, further the longer there has been life on land,
+    // and darker where it is wet. Never on the mountains, the deserts or the ice. On a desert
+    // world only along a few coasts and round its pools.
+    float near = inland - river * 0.22 * uCover;
+    float spread = uCover * 0.26;
+    float cover = shelf * (1.0 - smoothstep(spread * 0.55, spread + 0.012, near)) * (1.0 - high * 0.85);
+    float few = smoothstep(0.52, 0.66, fbm3(b * 2.4 + vec3(place * 0.7))) * (1.0 - smoothstep(0.0, 0.035, near));
+    cover *= mix(1.0, few, uArid);
+    // The dry heart of a continent, at the latitudes the deserts are at.
+    cover *= 1.0 - (1.0 - uArid) * smoothstep(0.10, 0.20, inland) * smoothstep(0.18, 0.30, lat) * (1.0 - smoothstep(0.42, 0.55, lat)) * 0.8;
+    float wetness = max(1.0 - smoothstep(0.0, 0.04, inland), river);
+    float woods = uForest * smoothstep(0.35, 0.6, fbm3(b * 4.6 + vec3(place * 0.9))) * (1.0 - high);
+    vec3 leaf = mix(uLeafColour, uForestColour, clamp(wetness * 0.45 + woods, 0.0, 1.0));
+    // The year: away from the tropics, the cover browns and thins in a hemisphere's winter.
+    float hemi = -clamp(b.y * 3.0, -1.0, 1.0);
+    float summer = uSeason * hemi;
+    float spring = uTurning * hemi;
+    float temperate = smoothstep(0.22, 0.50, lat);
+    float winter = max(0.0, -summer) * temperate;
+    leaf = mix(leaf, vec3(0.40, 0.34, 0.24) * (0.6 + 0.4 * length(uLeafColour) / 0.6), winter * 0.55);
+    // Flowers: the cover takes colour in spring, and turns in the autumn.
+    float flowers = uFlowers * temperate * smoothstep(0.55, 0.75, noise(b * 21.0 + vec3(place)));
+    leaf = mix(leaf, vec3(0.86, 0.72, 0.70), flowers * max(0.0, spring) * (1.0 - winter) * 0.55);
+    leaf = mix(leaf, vec3(0.70, 0.38, 0.13), uFlowers * woods * temperate * max(0.0, -spring) * max(0.0, summer + 0.3) * 0.5);
+    ground = mix(ground, leaf, cover * (1.0 - 0.35 * winter));
+  }
 
   // Ice where it is cold: at the poles, and anywhere high enough to be cold on its own.
-  ground = mix(ground, vec3(0.90, 0.94, 1.0), clamp(smoothstep(0.62, 0.88, lat) + high * 0.30, 0.0, 1.0) * 0.8 * (1.0 - 0.75 * uArid));
+  float freeze = smoothstep(0.0, 0.85, uIce) * uLife;
+  float ice = clamp(smoothstep(iceLine, iceLine + 0.26, cold) + high * 0.30 + snow, 0.0, 1.0);
+  ground = mix(ground, vec3(0.90, 0.94, 1.0), ice * mix(0.8, 0.94, freeze) * (1.0 - 0.75 * uArid * (1.0 - freeze)));
 
   // Relief: land rising towards the light catches it, and land falling away is in its own
   // shade. Strongest near the terminator, where the light comes in low, which is where you see
   // the shape of a world from orbit. One more look at the height, a step towards the sun.
-  vec3 Lb = M * LIGHT;
   vec3 Lt = normalize(Lb - dot(Lb, b) * b + vec3(1e-4, 0.0, 0.0));
-  float rise = fbm4((b + Lt * 0.03) * 2.1 + vec3(uSeed)) - land;
+  float rise = fbm4((b + Lt * 0.03) * 2.1 + vec3(place)) - land;
   float graze = 1.0 - smoothstep(0.05, 0.85, abs(ndl));
   ground *= clamp(1.0 + rise * 11.0 * shelf * (0.3 + 0.7 * graze), 0.7, 1.3);
 
   // Cloud turns slower than the ground under it. That difference is most of what stops a
-  // planet reading as painted.
-  float cloud = smoothstep(0.50, 0.70, fbm4(toBody(0.036, 0.38) * n * 2.7 + vec3(uSeed * 2.0))) * (1.0 - 0.7 * uArid);
+  // planet reading as painted. A frozen world is a dry one, with less of it.
+  float cloud = smoothstep(0.50, 0.70, fbm4(toBody(0.036, 0.38) * n * 2.7 + vec3(place * 2.0))) * (1.0 - 0.7 * uArid) * (1.0 - 0.5 * freeze);
   ground = mix(ground, vec3(0.97), cloud * 0.82);
 
-  // Water is a mirror at a glancing angle. Land is not, and cloud is in the way.
+  // Water is a mirror at a glancing angle. Land is not, and cloud and ice are in the way.
   float spec = pow(max(0.0, dot(n, normalize(LIGHT + vec3(0.0, 0.0, 1.0)))), 46.0)
-    * (1.0 - shelf) * (1.0 - cloud) * 0.55;
+    * (1.0 - shelf) * (1.0 - cloud) * (1.0 - ice * freeze) * 0.55;
 
   float diff = pow(clamp((ndl + 0.07) / 1.07, 0.0, 1.0), 0.9);
   float limb = mix(1.0, pow(mu, 0.35), 0.40);
 
-  vec3 col = ground * (diff * limb + NIGHT * 0.8) + vec3(spec) * smoothstep(-0.1, 0.3, ndl);
+  vec3 col = ground * (diff * limb * uSun + NIGHT * 0.8) + vec3(spec) * uSun * smoothstep(-0.1, 0.3, ndl);
   // The rim is the atmosphere seen edge on, so it is thickest and brightest at the limb.
-  col += sky * pow(1.0 - mu, 3.4) * (0.22 + clamp(ndl + 0.3, 0.0, 1.0)) * 0.95;
+  col += sky * pow(1.0 - mu, 3.4) * (0.22 + clamp(ndl + 0.3, 0.0, 1.0)) * 0.95 * (1.0 + 0.35 * uClear * uLife);
   col += uFlash * 0.30 * ground;
+
+  if (uLife > 0.0) {
+    // The haze lies over everything, thickest at the limb, and hides the ground under it.
+    vec3 hazeLit = uHazeColour * uSun * (diff * 0.85 + 0.05);
+    col = mix(col, hazeLit, uHaze * (0.40 + 0.35 * pow(1.0 - mu, 2.0)));
+
+    // Life's own light. First Life's glints, on the day side and the night side alike.
+    float r = max(uEdge * 0.75, 0.010);
+    for (int i = 0; i < 16; i++) {
+      vec4 g = uGlint[i];
+      if (g.w <= 0.0) continue;
+      float c = dot(b, g.xyz);
+      if (c < 0.985) continue;
+      float a2 = 2.0 * (1.0 - c);
+      col += uGlintColour * g.w * (exp(-a2 / (r * r)) * 0.55 + exp(-a2 / (r * r * 8.0)) * 0.10);
+    }
+    // And on the night side, fire on the dry land, and then the lights of towns along the coasts
+    // and the rivers, thickest where the land meets the water.
+    float dark = 1.0 - smoothstep(-0.14, 0.05, ndl);
+    if (dark > 0.0 && uFire + uLights > 0.0) {
+      float dry = shelf * (1.0 - ice) * (1.0 - high);
+      float wetness = max(1.0 - smoothstep(0.0, 0.05, inland), river);
+      float fire = specks(b, 30.0, 0.05, 0.22) * dry * (1.0 - wetness * 0.5) * (1.0 - smoothstep(0.35, 0.6, lat));
+      float towns = specks(b, 38.0, 0.05 + 0.40 * wetness * wetness, 0.26) * shelf * (1.0 - ice);
+      float sprawl = shelf * wetness * (1.0 - ice) * smoothstep(0.45, 0.8, noise(b * 16.0 + vec3(place)));
+      vec3 own = vec3(1.0, 0.42, 0.10) * fire * uFire * 0.9 * (1.0 - uLights * 0.6)
+        + vec3(1.0, 0.80, 0.48) * (towns * 1.7 + sprawl * 0.28) * uLights;
+      col += own * dark * (1.0 - cloud * 0.7);
+    }
+  }
 
   // A protoplanet is born molten. Rounded Off hands it over still glowing along the seams the
   // rock had, in the same places, and it cools while you watch into the world it will be.
@@ -986,7 +1170,7 @@ vec4 shade(vec2 p, float d) {
   float diff = pow(clamp(dot(n, normalize(uLightDir)), 0.0, 1.0), 0.75);
   // The night side is not black: light scattered back off the body it circles keeps it a dim
   // grey, close to the sky behind it, rather than a hole cut out of it.
-  vec3 col = albedo * (diff + 0.07);
+  vec3 col = albedo * (diff * uSun + 0.07);
   return vec4(col, cov);
 }
 `;

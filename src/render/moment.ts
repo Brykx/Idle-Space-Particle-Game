@@ -30,6 +30,7 @@
  */
 
 import type { BodyKind } from '../sim/stages';
+import { FIRST_LIFE_GLINTS, FIRST_LIFE_SHEEN } from './lifeLook';
 
 export type MomentKind = 'promotion' | 'brief' | 'ignition' | 'collapse' | 'firstLife';
 
@@ -68,8 +69,9 @@ const TIMELINES: Record<MomentKind, Timeline> = {
   // `collapse`; these are only the numbers the rest of the class reads.
   collapse: { turnAt: 17, stillest: 0, recover: 3, cross: 3.6, end: 24 },
   // First Life is slow and quiet: stillness, one glint, its doubling, and the turn at 24 s
-  // (docs/life.md, section 5). Nothing falls; nothing is darkened.
-  firstLife: { turnAt: 24, stillest: 0.05, recover: 4, cross: 4.6, end: 30 },
+  // (docs/life.md, section 5). Nothing falls; nothing is darkened; nothing slows, because the
+  // world has to be seen turning. Its own timeline is below, in `firstLifeAt`.
+  firstLife: { turnAt: 24, stillest: 1, recover: 4, cross: 4.6, end: 30 },
 };
 
 /** Seconds from the start of a moment of this kind to its turn. The game times the body to it. */
@@ -136,6 +138,16 @@ export interface MomentFrame {
   strain: number;
   /** 0..1, how far out from the inside the hole's disc has lit. */
   disc: number;
+
+  // First Life. At rest, none: the world as it was.
+
+  /**
+   * How many times its glints have doubled: 0 none, 1 the first glint, then 2, 3 and 4 for two,
+   * four and eight of them. A glint comes in over the last whole step, so 2.5 is two and a half-lit pair.
+   */
+  glints: number;
+  /** 0..1, the sheen in the shallows round where it began. */
+  sheen: number;
 }
 
 export const QUIET: MomentFrame = {
@@ -162,6 +174,8 @@ export const QUIET: MomentFrame = {
   ring: 1,
   strain: 0,
   disc: 1,
+  glints: 0,
+  sheen: 0,
 };
 
 /**
@@ -277,6 +291,7 @@ export class Moment {
     const { t, tl } = this;
     if (t >= this.end) return QUIET;
     if (this.kind === 'collapse') return collapseAt(t);
+    if (this.kind === 'firstLife') return firstLifeAt(t);
 
     const gatherEnd = tl.turnAt * 0.66;
     const sinceTurn = t - tl.turnAt;
@@ -363,6 +378,32 @@ export class Moment {
         return frame;
     }
   }
+}
+
+/**
+ * First Life, in seconds from when it is watched (docs/life.md, section 5): stillness, with the
+ * world turning in its light and nothing falling; one faint glint, and it stays; its doubling,
+ * two, four, eight, one doubling every three seconds as the round goes over itself; then a
+ * sheen in the shallows, and the turn. From there it holds, and the world's life carries on
+ * from exactly here (`FIRST_LIFE_GLINTS`, `FIRST_LIFE_SHEEN`).
+ */
+const FIRST_LIFE = {
+  glint: 6,
+  glinted: 8,
+  double: 10,
+  doubled: 19,
+  sheen: 20,
+  turn: 24,
+} as const;
+
+function firstLifeAt(t: number): MomentFrame {
+  const c = FIRST_LIFE;
+  const glints =
+    t < c.double
+      ? ease((t - c.glint) / (c.glinted - c.glint))
+      : 1 + (FIRST_LIFE_GLINTS - 1) * Math.min(1, (t - c.double) / (c.doubled - c.double));
+  const sheen = FIRST_LIFE_SHEEN * ease((t - c.sheen) / (c.turn - c.sheen));
+  return { ...QUIET, glints, sheen };
 }
 
 /**

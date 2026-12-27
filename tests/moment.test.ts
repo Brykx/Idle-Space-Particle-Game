@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Moment, QUIET, signatureFor, turnDelay, type MomentFrame, type MomentKind, type Signature } from '../src/render/moment';
 import { ParticlePool } from '../src/render/pool';
+import { FIRST_LIFE_GLINTS, FIRST_LIFE_SHEEN, worldLifeLook } from '../src/render/lifeLook';
 
 /**
  * A promotion is a moment with a shape: gather, stillness, turn, recovery. The timeline is
@@ -398,5 +399,68 @@ describe('First Dark', () => {
     }
     expect(signatureFor('remnant', 'hole')).toBeNull();
     expect(new Moment('collapse', 'sweep').signature).toBeNull();
+  });
+});
+
+describe('First Life', () => {
+  const frames = play('firstLife', 32);
+
+  it('turns at twenty-four seconds, as the game times it, and is over by thirty', () => {
+    expect(turnDelay('firstLife')).toBe(24);
+    expect(frames.at(-1)?.f).toEqual(QUIET);
+    expect(at(frames, 29.9)).not.toEqual(QUIET);
+  });
+
+  it('never stills, darkens or sends a wave: the world is seen turning in its light', () => {
+    for (const { f } of frames) {
+      expect(f.speed).toBe(1);
+      expect(f.dim).toBe(0);
+      expect(f.front).toBeNull();
+      expect(f.frontAlpha).toBe(0);
+      expect(f.bodyGlow).toBe(0);
+      expect(f.bodyLevel).toBe(1);
+      expect(f.flare).toBe(0);
+    }
+  });
+
+  it('is still for six seconds, then one faint glint, and it stays', () => {
+    expect(at(frames, 5.9).glints).toBe(0);
+    expect(at(frames, 7).glints).toBeGreaterThan(0);
+    expect(at(frames, 7).glints).toBeLessThan(1);
+    expect(at(frames, 8.1).glints).toBe(1);
+    expect(at(frames, 9.9).glints).toBe(1);
+  });
+
+  it('doubles from ten seconds, two, four, eight, and then holds', () => {
+    let last = 0;
+    for (const { f } of frames.filter(({ t }) => t < 30)) {
+      expect(f.glints).toBeGreaterThanOrEqual(last - 1e-12);
+      last = f.glints;
+    }
+    expect(at(frames, 13.1).glints).toBeGreaterThanOrEqual(2);
+    expect(at(frames, 16.1).glints).toBeGreaterThanOrEqual(3);
+    expect(at(frames, 19.1).glints).toBe(FIRST_LIFE_GLINTS);
+  });
+
+  it('brings a sheen into the shallows from twenty seconds, whole by the turn', () => {
+    expect(at(frames, 19.9).sheen).toBe(0);
+    expect(at(frames, 22).sheen).toBeGreaterThan(0);
+    expect(at(frames, 24.05).sheen).toBe(FIRST_LIFE_SHEEN);
+  });
+
+  it('hands the world over to its life exactly where life starts, so the turn is not a pop', () => {
+    const turn = at(frames, 24.05);
+    const life = worldLifeLook({ ladder: 0, seconds: 0, light: 2, origin: 'vents', leaves: 'green', seed: 1 });
+    expect(turn.glints).toBe(life.glints);
+    expect(turn.sheen).toBe(life.sheen);
+  });
+
+  it('leaves every other moment without glints or a sheen', () => {
+    for (const kind of [...KINDS, 'collapse'] as MomentKind[]) {
+      for (const { f } of play(kind)) {
+        expect(f.glints).toBe(0);
+        expect(f.sheen).toBe(0);
+      }
+    }
   });
 });

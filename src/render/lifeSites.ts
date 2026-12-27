@@ -235,13 +235,15 @@ function spread(at: Vec3, spec: SiteSpec): Vec3[] {
     let best: Vec3 = parent;
     let bestScore = -Infinity;
     for (let k = 0; k < 16; k++) {
+      // Each try a little nearer or further, so the frost grows unevenly, as frost does.
       const a = (k / 16) * Math.PI * 2 + rand(spec.seed, i * 31) * 0.4;
-      const c = Math.cos(a) * Math.sin(STEP);
-      const s = Math.sin(a) * Math.sin(STEP);
+      const step = STEP * (0.75 + 0.5 * rand(spec.seed, i * 53 + k));
+      const c = Math.cos(a) * Math.sin(step);
+      const s = Math.sin(a) * Math.sin(step);
       const q = normalise([
-        parent[0] * Math.cos(STEP) + t1[0] * c + t2[0] * s,
-        parent[1] * Math.cos(STEP) + t1[1] * c + t2[1] * s,
-        parent[2] * Math.cos(STEP) + t1[2] * c + t2[2] * s,
+        parent[0] * Math.cos(step) + t1[0] * c + t2[0] * s,
+        parent[1] * Math.cos(step) + t1[1] * c + t2[1] * s,
+        parent[2] * Math.cos(step) + t1[2] * c + t2[2] * s,
       ]);
       let nearest = Infinity;
       for (const g of glints) nearest = Math.min(nearest, apart(q, g));
@@ -249,8 +251,8 @@ function spread(at: Vec3, spec: SiteSpec): Vec3[] {
       const keep = spec.origin === 'pools' ? -Math.abs(land - coast) * 60 : -Math.max(0, land - deep) * 60;
       // Never on top of another: a glint that lands on one is not a doubling anyone can see.
       const crowd = nearest < SPACING ? -100 - (SPACING - nearest) * 100 : 0;
-      const out = i > 1 ? dot([q[0] - parent[0], q[1] - parent[1], q[2] - parent[2]], away) * 6 : 0;
-      const score = keep + crowd + out + rand(spec.seed, i * 97 + k) * 0.2;
+      const out = i > 1 ? dot([q[0] - parent[0], q[1] - parent[1], q[2] - parent[2]], away) * 4 : 0;
+      const score = keep + crowd + out + rand(spec.seed, i * 97 + k) * 0.5;
       if (score > bestScore) {
         bestScore = score;
         best = q;

@@ -10,6 +10,7 @@ import {
 } from 'pixi.js';
 import { BODY_SHADERS, VERTEX } from './shading';
 import type { BodyKind } from '../sim/stages';
+import type { WorldLifeState } from './worldLife';
 
 /**
  * Pixi plumbing for the shader bodies. The GLSL lives in `shading.ts`; this file only builds
@@ -71,6 +72,13 @@ export interface BodyState {
   lit?: number;
   ring?: number;
   strain?: number;
+  /**
+   * The colour of the light falling on it from outside, brightest channel 1. Left out, white:
+   * every body as it always was. Read by the rock, the world and the gas giant.
+   */
+  sun?: readonly [number, number, number];
+  /** World: life on it, and its coasts and its turn. Left out, a world with none. */
+  life?: WorldLifeState;
 }
 
 /** Each kind's own uniforms, from the state's fields; a field left out leaves the kind at rest. */
@@ -85,6 +93,91 @@ const OWN_UNIFORMS: Record<string, keyof BodyState> = {
   uRing: 'ring',
   uStrain: 'strain',
 };
+
+const WHITE = new Float32Array([1, 1, 1]);
+
+/** A uniform for a group: a value, its type, and for an array how many. */
+type UniformSpec = { value: unknown; type: string; size?: number };
+
+/** The world's uniforms for life, at rest: a world with none, turning as it always did. */
+function lifeUniforms(): Record<string, UniformSpec> {
+  const f = (value: number): UniformSpec => ({ value, type: 'f32' });
+  const rgb = (): UniformSpec => ({ value: new Float32Array(3), type: 'vec3<f32>' });
+  return {
+    uLand: f(0),
+    uHeld: f(0),
+    uTurn: f(0),
+    uLife: f(0),
+    uGlint: { value: new Float32Array(64), type: 'vec4<f32>', size: 16 },
+    uGlintColour: rgb(),
+    uSite: { value: new Float32Array([0, 0, 1]), type: 'vec3<f32>' },
+    uReach: f(0),
+    uSheen: f(0),
+    uSheenColour: rgb(),
+    uMats: f(0),
+    uMatsColour: rgb(),
+    uHaze: f(0),
+    uHazeColour: rgb(),
+    uClear: f(0),
+    uRust: f(0),
+    uDeep: f(0),
+    uWeed: f(0),
+    uReefs: f(0),
+    uIce: f(0),
+    uCover: f(0),
+    uForest: f(0),
+    uFlowers: f(0),
+    uLeafColour: rgb(),
+    uForestColour: rgb(),
+    uFire: f(0),
+    uLights: f(0),
+    uLock: f(0),
+    uSeason: f(0),
+    uTurning: f(0),
+  };
+}
+
+/** Life's look into the world's uniforms; without it, every layer back at rest. */
+function writeLife(u: Record<string, unknown>, life: WorldLifeState | undefined): void {
+  if (!life) {
+    u.uLand = 0;
+    u.uHeld = 0;
+    u.uTurn = 0;
+    u.uLife = 0;
+    return;
+  }
+  const look = life.look;
+  u.uLand = life.land;
+  u.uHeld = life.held;
+  u.uTurn = life.turn;
+  u.uLife = life.life;
+  (u.uGlint as Float32Array).set(life.glints);
+  setRgb(u.uGlintColour as Float32Array, life.glintColour);
+  (u.uSite as Float32Array).set(life.site);
+  u.uReach = look.sheenReach;
+  u.uSheen = look.sheen;
+  setRgb(u.uSheenColour as Float32Array, look.sheenColour);
+  u.uMats = look.mats;
+  setRgb(u.uMatsColour as Float32Array, look.matsColour);
+  u.uHaze = look.haze;
+  setRgb(u.uHazeColour as Float32Array, look.hazeColour);
+  u.uClear = look.clear;
+  u.uRust = look.rust;
+  u.uDeep = look.deep;
+  u.uWeed = look.weed;
+  u.uReefs = look.reefs;
+  u.uIce = look.ice;
+  u.uCover = look.cover;
+  u.uForest = look.forest;
+  u.uFlowers = look.flowers;
+  setRgb(u.uLeafColour as Float32Array, look.leafColour);
+  setRgb(u.uForestColour as Float32Array, look.forestColour);
+  u.uFire = look.fire;
+  u.uLights = look.lights;
+  u.uLock = look.lock;
+  u.uSeason = look.season;
+  u.uTurning = look.turning;
+}
 
 /** No impacts: every age negative. */
 const NO_SCARS = new Float32Array([0, 0, 1, -1, 0, 0, 1, -1, 0, 0, 1, -1, 0, 0, 1, -1]);
@@ -137,7 +230,7 @@ export function quadMesh(
   name: string,
   extent: number,
   seed: number,
-  extra: Record<string, { value: unknown; type: string }> = {},
+  extra: Record<string, UniformSpec> = {},
 ): QuadMesh {
   const e = extent;
   const geometry = new MeshGeometry({
@@ -157,6 +250,7 @@ export function quadMesh(
     uExtent: { value: e, type: 'f32' },
     uTint: { value: new Float32Array([0.8, 0.7, 0.55]), type: 'vec3<f32>' },
     uSeed: { value: seed, type: 'f32' },
+    uSun: { value: new Float32Array([1, 1, 1]), type: 'vec3<f32>' },
     uRound: { value: 0, type: 'f32' },
     uHeat: { value: 0, type: 'f32' },
     uEnvelope: { value: 1, type: 'f32' },
@@ -187,7 +281,10 @@ function build(kind: BodyKind): Entry {
   const spec = BODY_SHADERS[kind];
   // Local space runs to +/- extent so the body's own radius is 1, whatever room the kind
   // needs around it for an atmosphere, a corona or a disc.
-  const quad = quadMesh(spec.fragment, `body-${kind}`, spec.extent, spec.seed, spec.uniforms);
+  const quad = quadMesh(spec.fragment, `body-${kind}`, spec.extent, spec.seed, {
+    ...spec.uniforms,
+    ...(kind === 'world' ? lifeUniforms() : {}),
+  });
   quad.mesh.blendMode = spec.blend;
   quad.mesh.visible = false;
   return {
@@ -253,6 +350,8 @@ export function createBodies(renderer: Renderer): Bodies | null {
       u.uEdge = Math.min(0.5, 1.5 / Math.max(2, state.radius));
 
       setRgb(entry.tint, state.tint);
+      (u.uSun as Float32Array).set(state.sun ?? WHITE);
+      if (kind === 'world') writeLife(u, state.life);
 
       u.uRound = state.round ?? 0;
       u.uHeat = state.heat ?? 0;

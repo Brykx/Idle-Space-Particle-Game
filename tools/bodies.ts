@@ -1,7 +1,8 @@
-import { createField, type FieldRates } from '../src/render/Field';
+import { createField, type FieldRates, type WorldLifeSpec } from '../src/render/Field';
 import { turnDelay, type MomentKind } from '../src/render/moment';
-import { IGNITION_STAGE, STAGES, type Stage } from '../src/sim/stages';
+import { IGNITION_STAGE, STAGES, stageAt, stageIndexById, type Stage } from '../src/sim/stages';
 import { planetsOf } from '../src/sim/planets';
+import { LAST_RUNG, LIFE_RUNGS, lifeAt, lightStage, rungIndexById, rungStart } from '../src/sim/life';
 
 /**
  * A dev-only gallery for the shader bodies.
@@ -53,6 +54,21 @@ import { planetsOf } from '../src/sim/planets';
  *   &k=2                 the lens's strength in place of the body's (4.5 a hole, 0.6 a neutron star);
  *                        &k=0 should land the bent sky exactly on the straight one
  *   &reduced             reduced motion
+ *
+ * Life, drawn with the rates the game sends its world (see `refreshWorldField`):
+ *
+ *   ?life=land           the living world at a rung (or &life=7.4, a point on its ladder), still,
+ *                        lit by its star, with its two moons; its clock runs from there. &light=0
+ *                        under a red dwarf, 1 an orange dwarf, 2 a yellow one (the default);
+ *                        &leaves=purple; &origin=pools (an ocean's default is the vents); &world=
+ *                        desert; &seed= another world; &pace=3600 runs life's clock an hour a second;
+ *                        &scale=1 to see it close
+ *   ?stage=planet&sun=0  a rich run's world and rocks, lit by the red dwarf forming beside it (or
+ *                        1, 2); ?stage=asteroid&sun=1 for its rocks while they fall
+ *   ?stage=planet&sun=2&promote=firstLife
+ *                        First Life, after two seconds (&at= as above), turning at twenty-four into
+ *                        the world at the bottom of its ladder; &origin=pools for the pools
+ *   ?life=leaving        Leaving: glints in orbit, and its moons coming alight
  *   ?stage=neutronStar&promote=blackHole
  *                        First Dark: the neutron star let fall, after two seconds (&at= as above),
  *                        turning at seventeen. With &reduced it is the game's two-second dissolve.
@@ -137,7 +153,89 @@ const rates: FieldRates = looked(
   stage.look,
 );
 Object.assign(rates, feeding(stage.look));
-field.setRates(rates);
+const sunParam = params.get('sun');
+if (sunParam !== null) rates.sun = stageAt(lightStage(Number(sunParam))).look.core;
+
+/** A point on life's ladder, from a rung's id or a number. */
+function ladderOf(value: string): number {
+  const asNumber = Number(value);
+  if (Number.isFinite(asNumber)) return Math.max(0, Math.min(LAST_RUNG, asNumber));
+  const index = rungIndexById(value);
+  return index < 0 ? 0 : index + (index < LAST_RUNG ? 0.5 : 0);
+}
+
+/** Seconds since First Life at a point on the ladder: the inverse of `lifeAt`. */
+function secondsAt(ladder: number): number {
+  const index = Math.min(LAST_RUNG, Math.floor(ladder));
+  const span = index < LAST_RUNG ? rungStart(index + 1) - rungStart(index) : 0;
+  return rungStart(index) + span * (ladder - index);
+}
+
+const world = params.get('world') === 'desert' ? 'desert' : 'ocean';
+const light = Number(params.get('light') ?? 2);
+const origin = params.get('origin') === 'pools' || (params.get('origin') !== 'vents' && world === 'desert') ? 'pools' : 'vents';
+
+/** The world between stars, as the game draws it: still, lit by its star, its life on it. */
+function worldRates(seconds: number): FieldRates {
+  const look = STAGES[stageIndexById('planet')]!.look;
+  const progress = lifeAt(seconds);
+  const life: WorldLifeSpec = {
+    ladder: progress.ladder,
+    seconds,
+    light,
+    origin,
+    leaves: params.get('leaves') === 'purple' ? 'purple' : 'green',
+    seed: Number(params.get('seed') ?? 7),
+  };
+  return {
+    ...looked(rates, look),
+    spawnRate: 0,
+    captureFraction: 0.92,
+    coreScale: Number(params.get('scale') ?? look.scale),
+    density: 0,
+    present: true,
+    moons: 2,
+    rings: false,
+    sea: world === 'ocean' ? 0.08 : -0.16,
+    arid: world === 'desert' ? 1 : 0,
+    systemSeed: life.seed,
+    ladder: stageIndexById('planet') + 0.999,
+    sun: stageAt(lightStage(light)).look.core,
+    life,
+  };
+}
+
+/** Life's clock in the gallery: from where it was asked to start, at `pace` seconds a second. */
+function runLife(from: number): void {
+  const pace = Number(params.get('pace') ?? 1);
+  const began = performance.now();
+  const tick = (): void => {
+    const seconds = from + ((performance.now() - began) / 1000) * pace;
+    const next = worldRates(seconds);
+    const rung = LIFE_RUNGS[lifeAt(seconds).index];
+    label.textContent = `${rung?.name ?? ''}  ·  ${next.life!.ladder.toFixed(3)}  ·  ${['red', 'orange', 'yellow'][light] ?? ''} light`;
+    field.setRates(next);
+  };
+  tick();
+  setInterval(tick, 250);
+}
+
+const lifeParam = params.get('life');
+if (lifeParam !== null) runLife(secondsAt(ladderOf(lifeParam)));
+else field.setRates(rates);
+
+if (params.get('promote') === 'firstLife') {
+  // A finished world: nothing is left to fall on it, as in the game.
+  field.setRates({ ...rates, spawnRate: 0, density: 0 });
+  setTimeout(() => {
+    (window as unknown as { momentStart?: number }).momentStart = performance.now();
+    field.promote({ kind: 'firstLife', colour: 0xbfeee0, to: 'world', origin });
+    setTimeout(() => {
+      (window as unknown as { momentTurned?: number }).momentTurned = performance.now();
+      runLife(0);
+    }, turnDelay('firstLife') * 1000);
+  }, Number(params.get('at') ?? 2) * 1000);
+}
 
 const classes = STAGES.filter((s) => s.spectral);
 const skyCount = Number(params.get('sky') ?? 0);

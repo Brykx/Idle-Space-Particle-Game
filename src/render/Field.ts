@@ -26,6 +26,7 @@ import {
 } from './nebula';
 import { FULL_LENS, Moment, QUIET, signatureFor, WEAK_LENS, type MomentKind } from './moment';
 import type { WorldLifeSpec } from './lifeLook';
+import { createWorldLife } from './worldLife';
 import { createLens } from './lens';
 import { createJets } from './jets';
 import { createFutureView, type FutureViewStar } from './futureView';
@@ -669,6 +670,10 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
   /** The promotion happening now, if one is. */
   let moment: Moment | null = null;
   let momentColour = 0xffffff;
+
+  // --- life on the world -----------------------------------------------------------
+  /** The world's life, its light, its coasts and its turn, as the world's shader reads them. */
+  const worldLife = createWorldLife();
   /**
    * What the body was at the turn of a promotion: its colour, which it keeps as it dissolves
    * rather than taking on the colour of what replaces it, and its size, which a planet keeps
@@ -852,6 +857,20 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
     const fieldDt = dt * m.speed;
     time += fieldDt;
 
+    // --- life on the world: its light, its turn and its look, for this frame.
+    const lifeState = worldLife.frame({
+      wallDt,
+      time,
+      life: rates.life,
+      sun: rates.sun,
+      sea: rates.sea,
+      systemSeed: rates.systemSeed,
+      reducedMotion: rates.reducedMotion,
+      isWorld: shownBody === 'world',
+      moment: m.glints > 0 || m.sheen > 0 ? { glints: m.glints, sheen: m.sheen } : null,
+    });
+    const sunlit = lifeState.sun[0] !== 1 || lifeState.sun[1] !== 1 || lifeState.sun[2] !== 1;
+
     // What is being fed in, eased. A neutron star's beams quicken as it is spun up; a hole's disc
     // lights with what falls into it, which is either said or seen falling. And the hole's class
     // cools its disc, and which way round it turns follows what falls in.
@@ -918,6 +937,15 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
 
     const particleTint = pack(shown.particle);
     const coreTint = pack(shown.core);
+    // Rocks are lit by the distant sun, so under a rich cloud's star they take its colour.
+    const grainTint =
+      sunlit && shownGrain === 'rock'
+        ? pack({
+            r: shown.particle.r * lifeState.sun[0],
+            g: shown.particle.g * lifeState.sun[1],
+            b: shown.particle.b * lifeState.sun[2],
+          })
+        : particleTint;
 
     // The stage's count multiplier lands *inside* the clamp, so a dust field is allowed to
     // ask for far more than the pool can hold — it saturates the budget, which is the point.
@@ -1026,7 +1054,7 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       // exactly what a circular orbit seen from above its plane looks like: unchanged in one
       // axis, squashed in the other. Nothing about the physics knows this is happening.
       sprite.y = geo.centreY + ((pool.y[i] as number) - geo.centreY) * squash;
-      sprite.tint = particleTint;
+      sprite.tint = grainTint;
 
       const s = (pool.size[i] as number) * 0.035 * shown.particleSize * zoom;
       let alpha = pool.alpha[i] as number;
@@ -1220,6 +1248,7 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
         arid,
         ringShade: ringLevel * (1 - disperse),
         ringSquash: squash,
+        sun: lifeState.sun,
       };
 
       // Rounded Off is drawn on the rock and the world both: the rock starts to glow while it is
@@ -1248,7 +1277,7 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       };
       const remnantState: Partial<BodyState> = { spin: rates.reducedMotion ? 0 : beamPhase, redden: m.redden };
       const shaped = (kind: BodyKind): Partial<BodyState> => ({
-        ...(kind === 'rock' ? { round: m.round, heat: m.heat } : kind === 'world' ? { heat: m.heat } : {}),
+        ...(kind === 'rock' ? { round: m.round, heat: m.heat } : kind === 'world' ? { heat: m.heat, life: lifeState } : {}),
         ...(kind === 'hole' ? holeState : kind === 'remnant' ? remnantState : {}),
         ...marked(kind),
       });
@@ -1625,10 +1654,12 @@ export async function createField(parent: HTMLElement, options: FieldOptions): P
       pulseStrength = 1;
     },
 
-    promote(spec: { kind: MomentKind; colour: number; to?: BodyKind }): void {
+    promote(spec: { kind: MomentKind; colour: number; to?: BodyKind; origin?: 'vents' | 'pools' }): void {
       if (rates.reducedMotion) return;
       moment = new Moment(spec.kind, spec.to ? signatureFor(shownBody, spec.to) : null);
       momentColour = spec.colour;
+      // First Life: where on the world it begins, on the part that will be in view as it does.
+      if (spec.kind === 'firstLife') worldLife.begin(spec.origin ?? 'vents', spec.colour, time, rates.sea, rates.systemSeed);
     },
 
     sight(kind: SightKind, seed: number): boolean {
