@@ -1388,7 +1388,7 @@ test.describe('sound, if you want it', () => {
    * where a sound under 100 Hz without its octave would go missing.
    */
   test('renders the drone and every sound a moment makes, audible, unclipped and finite', async ({ page }) => {
-    type Stretch = { peak: number; rms: number; phone: number };
+    type Stretch = { peak: number; rms: number; phone: number; high: number };
     type Sample = { peak: number; rms: number; nan: boolean; windows: Record<string, Stretch> };
     await page.goto('/?audiotest');
     await page.waitForFunction(() => '__renderAmbience' in window);
@@ -1401,7 +1401,23 @@ test.describe('sound, if you want it', () => {
     expect(result.rms).toBeGreaterThan(0.002);
 
     const sounds: Record<string, Sample> = {};
-    for (const name of ['holeAtRest', 'holeFed', 'heartbeat', 'collapse', 'ring', 'chirp', 'farFuture', 'bflatMoments']) {
+    for (const name of [
+      'holeAtRest',
+      'holeFed',
+      'heartbeat',
+      'collapse',
+      'ring',
+      'chirp',
+      'farFuture',
+      'bflatMoments',
+      'firstLife',
+      'alive',
+      'cancelFirstLife',
+      'lifeChord',
+      'livingOcean',
+      'livingDesert',
+      'chorus',
+    ]) {
       const sample = await render(name);
       expect(sample.nan, `${name}: finite`).toBe(false);
       expect(sample.peak, `${name}: heard`).toBeGreaterThan(0.01);
@@ -1438,6 +1454,31 @@ test.describe('sound, if you want it', () => {
     for (const stretch of ['bell', 'chord', 'chime', 'toll', 'glint']) {
       expect(at('bflatMoments', stretch).phone, stretch).toBeGreaterThan(0.003);
     }
+
+    // First Life: the drone thins to one note; the phrase is heard over it, and the round over
+    // that; the drone comes back; the bell rings out of it, and the living world's drone is left.
+    expect(at('firstLife', 'one').rms).toBeLessThan(at('firstLife', 'before').rms * 0.5);
+    expect(at('firstLife', 'one').rms).toBeGreaterThan(0.002);
+    expect(at('firstLife', 'phrase').phone).toBeGreaterThan(at('firstLife', 'one').phone * 1.4);
+    expect(at('firstLife', 'round').phone).toBeGreaterThan(at('firstLife', 'phrase').phone * 1.15);
+    expect(at('firstLife', 'settle').rms).toBeGreaterThan(at('firstLife', 'one').rms * 1.4);
+    expect(at('firstLife', 'bell').phone).toBeGreaterThan(at('firstLife', 'after').phone * 1.2);
+    expect(at('firstLife', 'after').rms).toBeGreaterThan(at('firstLife', 'before').rms * 0.6);
+    // Unwatched, the bell alone, and the drone back in D♭ under it.
+    expect(at('alive', 'bell').phone).toBeGreaterThan(at('alive', 'after').phone * 1.1);
+    expect(at('alive', 'after').rms).toBeGreaterThan(at('alive', 'before').rms * 0.6);
+    // Ended in its round: the round stops, the drone is back and no bell rings.
+    expect(at('cancelFirstLife', 'round').high).toBeGreaterThan(at('cancelFirstLife', 'after').high * 20);
+    expect(at('cancelFirstLife', 'after').rms).toBeGreaterThan(at('cancelFirstLife', 'before').rms * 0.7);
+    expect(at('cancelFirstLife', 'after').phone).toBeLessThan(at('cancelFirstLife', 'before').phone * 1.5);
+    // The chord grows from one voice to seven as kinds of life go from ten to nine million.
+    expect(at('lifeChord', 'seven').phone).toBeGreaterThan(at('lifeChord', 'one').phone * 1.2);
+    // The sea's wash and the desert's wind swell and fall back.
+    expect(at('livingOcean', 'crest').phone).toBeGreaterThan(at('livingOcean', 'trough').phone * 1.4);
+    expect(at('livingDesert', 'crest').phone).toBeGreaterThan(at('livingDesert', 'trough').phone * 1.4);
+    // From Land, the insects: high, where nothing else of the drone is.
+    expect(at('chorus', 'after').high).toBeGreaterThan(at('chorus', 'before').high * 4);
+    expect(at('chorus', 'after').high).toBeGreaterThan(0.0005);
   });
 });
 
