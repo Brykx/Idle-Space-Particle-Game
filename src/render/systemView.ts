@@ -29,7 +29,9 @@ import { stageAt } from '../sim/stages';
  * its orbit with its two moons and the view draws the star itself, in the middle. From Leaving
  * its moons and planets come alive one by one (`sim/planets.ts`): lights on their night sides,
  * or on a giant's moons, and colour on the worlds that can hold it. The world is alive all along.
- * All of it is lit by its star's own colour, red, orange or gold.
+ * All of it is lit by its star's own colour, red, orange or gold. One that comes alive while the
+ * view is watched gives a glint as it does, a breath of warm light that settles; one that came
+ * alive while nobody was looking is simply alive the next time you do.
  */
 
 export interface SystemViewFrame {
@@ -110,13 +112,26 @@ interface Drawn {
   alive: QuadMesh | null;
   /** The world's own two moons: small rocks lit by the star, each lighting in its turn. */
   homeMoons: HomeMoon[];
+  /** Its glint as it came alive while watched, made only then. */
+  glint: Glint | null;
 }
 
 interface HomeMoon {
   quad: QuadMesh;
   alive: QuadMesh;
   body: LifeBody | null;
+  glint: Glint | null;
 }
+
+interface Glint {
+  sprite: Sprite;
+  /** On the view's own clock. */
+  at: number;
+}
+
+/** A body coming alive while watched: the warm light of its first lights, and how long it takes to settle. */
+export const GLINT = 0xffdcae;
+const GLINT_SECONDS = 2.4;
 
 /** The world's moons, against the world: their size, how far out they go, and how long they take. */
 const HOME_MOON_SIZE = 0.3;
@@ -201,6 +216,8 @@ export function createSystemView(textures: { dot: Texture }): SystemViewLayer {
       d.group.destroy({ children: true });
     }
     drawn = [];
+    for (const sprite of glints.splice(0)) sprite.destroy();
+    glintLayer.removeFromParent();
   }
 
   function build(planet: Planet, index: number, bodies: readonly LifeBody[]): Drawn {
@@ -264,7 +281,7 @@ export function createSystemView(textures: { dot: Texture }): SystemViewLayer {
           quad.mesh.blendMode = 'normal';
           setRgb(quad.uniforms.uTint as Float32Array, ROCK_GREYS[k % ROCK_GREYS.length] ?? MOON_GREY);
           const lights = aliveQuad('system-alive', 1.1, seed, [0.02, 0.3], false);
-          return { quad, alive: lights, body: bodies.find((b) => b.planet === index && b.moon === k) ?? null };
+          return { quad, alive: lights, body: bodies.find((b) => b.planet === index && b.moon === k) ?? null, glint: null };
         })
       : [];
     // Behind the planet, the planet, in front of it: a ring's far half, the planet, its near half.
@@ -291,6 +308,7 @@ export function createSystemView(textures: { dot: Texture }): SystemViewLayer {
       body: alive || giantBody ? body : null,
       alive,
       homeMoons,
+      glint: null,
     };
   }
 
@@ -299,9 +317,46 @@ export function createSystemView(textures: { dot: Texture }): SystemViewLayer {
   // --- the world's own star, drawn here because the field's middle is the world
 
   let life: SystemLife | null = null;
+  /** The life the view last drew, while it was watched; and its own clock, which glints settle by. */
+  let watchedSeconds: number | null = null;
+  let clock = 0;
+  const glints: Sprite[] = [];
+  // In the layers only while there are glints: a run's system never has any.
+  const glintLayer = new Container();
+  glintLayer.blendMode = 'add';
   let home = false;
   let homeAt: { x: number; y: number; radius: number } | null = null;
   let sun: { group: Container; quad: QuadMesh; glow: Sprite } | null = null;
+
+  /** A glint where a body has just come alive, while the view is watched: its own, begun again if it had one. */
+  function glintAt(previous: Glint | null): Glint {
+    if (previous) {
+      previous.at = clock;
+      return previous;
+    }
+    const sprite = new Sprite(textures.dot);
+    sprite.anchor.set(0.5);
+    sprite.tint = GLINT;
+    sprite.visible = false;
+    glintLayer.addChild(sprite);
+    glints.push(sprite);
+    return { sprite, at: clock };
+  }
+
+  /** Draw a glint, if there is one, over a body `size` across at (x, y): a breath that settles. */
+  function drawGlint(glint: Glint | null, x: number, y: number, size: number, e: number, reduced: boolean): void {
+    if (!glint) return;
+    const since = clock - glint.at;
+    glint.sprite.visible = since < GLINT_SECONDS && e > 0.01;
+    if (!glint.sprite.visible) return;
+    const rise = Math.min(1, since / 0.25);
+    const fall = Math.exp(-since / 0.7);
+    glint.sprite.position.set(x, y);
+    glint.sprite.alpha = 0.85 * rise * fall * e;
+    // Reduced motion: it brightens and fades in place, without spreading.
+    const spread = reduced ? 1 : 1 + 1.2 * (1 - fall);
+    glint.sprite.scale.set((Math.max(6, size * 3.2) * spread) / Math.max(1, textures.dot.width));
+  }
 
   function makeSun(): { group: Container; quad: QuadMesh; glow: Sprite } {
     const spec = BODY_SHADERS.star;
@@ -354,6 +409,22 @@ export function createSystemView(textures: { dot: Texture }): SystemViewLayer {
       const shown = f.level > 0.002 && drawn.length > 0;
       back.visible = front.visible = shown;
       if (sun) sun.group.visible = shown && home;
+      clock += f.dt;
+      // What has come alive since the last frame it was watched in glints; what came alive while
+      // it was not is simply alive.
+      const watched = shown && f.level > 0.5 && home && life !== null;
+      const since = watched ? watchedSeconds : null;
+      watchedSeconds = watched && life ? life.seconds : null;
+      if (since !== null && life && life.seconds > since) {
+        for (const d of drawn) {
+          if (d.body && d.body.from > since && d.body.from <= life.seconds) d.glint = glintAt(d.glint);
+          for (const moon of d.homeMoons) {
+            if (moon.body && moon.body.from > since && moon.body.from <= life.seconds) moon.glint = glintAt(moon.glint);
+          }
+        }
+      }
+      // Over the planets, which move from layer to layer as they go round.
+      if (glints.length > 0 && front.children[front.children.length - 1] !== glintLayer) front.addChild(glintLayer);
       if (!shown) {
         homeAt = null;
         // Nothing forms unseen: a planet that formed while the view was in the field is simply
@@ -526,12 +597,15 @@ export function createSystemView(textures: { dot: Texture }): SystemViewLayer {
           moon.alive.mesh.visible = moonNow !== null && moonNow.lights > 0;
           moon.alive.uniforms.uLights = moonNow?.lights ?? 0;
           (moon.alive.uniforms.uSun as Float32Array).set(sunRgb);
+          drawGlint(moon.glint, sx + mx, sy + my * squash, ms, e * forming, f.reducedMotion);
         });
+        drawGlint(d.glint, sx, sy, size, e * forming, f.reducedMotion);
       }
     },
 
     destroy(): void {
       clear();
+      glintLayer.destroy();
       if (sun) {
         sun.quad.shader.destroy();
         sun.quad.geometry.destroy();

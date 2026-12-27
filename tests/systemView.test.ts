@@ -1,7 +1,7 @@
-import { Container, DOMAdapter, Graphics, Texture, type Mesh, type UniformGroup } from 'pixi.js';
+import { Container, DOMAdapter, Graphics, Sprite, Texture, type Mesh, type UniformGroup } from 'pixi.js';
 import { quadMesh } from '../src/render/impostor';
 import { MOON_FRAGMENT, WANDERER_FRAGMENT } from '../src/render/shading';
-import { createSystemView, type SystemViewFrame, type SystemViewLayer } from '../src/render/systemView';
+import { GLINT, createSystemView, type SystemViewFrame, type SystemViewLayer } from '../src/render/systemView';
 import { LEAVING_FROM, LEAVING_TO, alivenessAt, lifeBodiesOf, lifeSystemOf, planetsOf, type SystemSpec } from '../src/sim/planets';
 
 const SPEC: SystemSpec = { seed: 7, moons: 2, climbed: 2, world: 'ocean', giant: 'rings' };
@@ -170,6 +170,35 @@ describe("the world's own system", () => {
     view.setLife(life(LEAVING_TO));
     view.frame(FRAME);
     expect(alive(view).every((o) => o.visible && o.lights === 1)).toBe(true);
+    view.destroy();
+  });
+
+  it('glints where a body comes alive while it is watched, and not where it came alive unseen', () => {
+    const view = createSystemView({ dot: Texture.EMPTY });
+    view.setPlanets(planets);
+    const glinting = () =>
+      view.front.children
+        .flatMap((c) => c.children)
+        .filter((c): c is Sprite => c instanceof Sprite && c.tint === GLINT && c.visible && c.alpha > 0.01).length;
+    const moon = bodies[1]!;
+    const next = bodies[2]!;
+    view.setLife(life(moon.from - 60));
+    view.frame(FRAME);
+    expect(glinting()).toBe(0);
+    view.setLife(life(moon.from + 60));
+    view.frame(FRAME);
+    view.frame(FRAME);
+    expect(glinting()).toBe(1);
+    // It settles in a couple of seconds.
+    for (let i = 0; i < 200; i++) view.frame(FRAME);
+    expect(glinting()).toBe(0);
+    // The next comes alive while the view is back in the field: it is simply alive when you look.
+    view.frame({ ...FRAME, level: 0 });
+    view.setLife(life(next.from + 60));
+    view.frame({ ...FRAME, level: 0 });
+    view.frame(FRAME);
+    view.frame(FRAME);
+    expect(glinting()).toBe(0);
     view.destroy();
   });
 
