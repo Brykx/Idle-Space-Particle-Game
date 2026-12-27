@@ -358,7 +358,7 @@ describe('the sea', () => {
   });
 
   it('never quite falls silent between waves, nor swells past twice its rest', () => {
-    const depth = SEA.swells.reduce((sum, s) => sum + s.depth, 0);
+    const depth = SEA.swell.depth + SEA.breath.depth;
     expect(SEA.rest - depth).toBeGreaterThan(0.2);
     expect(SEA.rest + depth).toBeLessThan(2 * SEA.rest);
   });
