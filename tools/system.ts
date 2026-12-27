@@ -104,7 +104,9 @@ if (at >= 0)
   show();
 };
 
-// Life moves on at its own pace here, and the field is told once a second, as the game tells it.
+// Life moves on at its own pace here, and the field is told four times a second, as the game tells
+// it. Faster than about four hours a second, each step is long enough to read as an absence, and
+// what comes alive does so without a glint.
 if (speed > 0) {
   let last = performance.now();
   setInterval(() => {
@@ -112,5 +114,5 @@ if (speed > 0) {
     seconds += ((now - last) / 1000) * speed * HOUR;
     last = now;
     show();
-  }, 1000);
+  }, 250);
 }

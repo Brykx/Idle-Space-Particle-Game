@@ -199,6 +199,12 @@ describe("the world's own system", () => {
     view.frame(FRAME);
     view.frame(FRAME);
     expect(glinting()).toBe(0);
+    // And so does one that came alive while you were away with the view open, credited at once.
+    const later = bodies[bodies.length - 1]!;
+    view.setLife(life(later.from + 60));
+    view.frame(FRAME);
+    view.frame(FRAME);
+    expect(glinting()).toBe(0);
     view.destroy();
   });
 

@@ -132,6 +132,11 @@ interface Glint {
 /** A body coming alive while watched: the warm light of its first lights, and how long it takes to settle. */
 export const GLINT = 0xffdcae;
 const GLINT_SECONDS = 2.4;
+/**
+ * More of life's clock than this between two frames is an absence, which the game credits all at
+ * once when you come back: what came alive in it came alive unseen, and does not glint.
+ */
+const WATCHED_GAP = 3600;
 
 /** The world's moons, against the world: their size, how far out they go, and how long they take. */
 const HOME_MOON_SIZE = 0.3;
@@ -415,7 +420,7 @@ export function createSystemView(textures: { dot: Texture }): SystemViewLayer {
       const watched = shown && f.level > 0.5 && home && life !== null;
       const since = watched ? watchedSeconds : null;
       watchedSeconds = watched && life ? life.seconds : null;
-      if (since !== null && life && life.seconds > since) {
+      if (since !== null && life && life.seconds > since && life.seconds - since <= WATCHED_GAP) {
         for (const d of drawn) {
           if (d.body && d.body.from > since && d.body.from <= life.seconds) d.glint = glintAt(d.glint);
           for (const moon of d.homeMoons) {
