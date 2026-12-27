@@ -23,6 +23,7 @@ import {
   holeSuns,
   letItFall,
 } from '../src/sim/hole';
+import { LIFE_RUNGS, beginLife, chooseRich, rungStart } from '../src/sim/life';
 
 /**
  * Headless pacing sim.
@@ -404,6 +405,9 @@ export interface HoleCareer {
   feedings: number;
   /** Of the time from First Dark to the limit, the share something was falling in. */
   fedFraction: number;
+  /** The career as it stood when it stopped, and its clock then, in seconds: where life picks up. */
+  state: GameState;
+  clock: number;
 }
 
 export interface HoleCareerOptions {
@@ -510,6 +514,54 @@ export function runHoleCareer(options: HoleCareerOptions = {}): HoleCareer {
     stars,
     feedings,
     fedFraction: span > 0 && Number.isFinite(span) ? Math.min(1, fed / span) : 0,
+    state: s,
+    clock,
+  };
+}
+
+// ---------------------------------------------------------------------------- life
+
+export interface LifeCareer {
+  hole: HoleCareer;
+  /** How long the rich cloud's world took to finish, in seconds, with the tree as it was. */
+  worldSeconds: number;
+  /** Day of First Life, and the day each rung of life's ladder began, First Life first. */
+  firstLife: number;
+  rungDays: number[];
+}
+
+export interface LifeCareerOptions extends HoleCareerOptions {
+  /** Which rich cloud is taken: 0 a red dwarf's, 1 an orange dwarf's, 2 a yellow dwarf's. */
+  light?: number;
+}
+
+/**
+ * The hole's career, then life: a rich cloud taken at the first check-in after the hole's
+ * limit, its world grown as any run is, and First Life as soon as it is finished — a world that
+ * finishes within the hour is watched to the end, and one that takes longer waits for the next
+ * check-in. After that, life's ladder is closed-form: nothing anyone does moves it.
+ */
+export function runLifeCareer(options: LifeCareerOptions = {}): LifeCareer {
+  const { light = 2, checkIns = DEFAULT_CHECK_INS, step = 2 } = options;
+  const hole = runHoleCareer(options);
+  const s = hole.state;
+  let clock = hole.clock;
+  if (!Number.isFinite(hole.limit) || !chooseRich(s, light)) {
+    return { hole, worldSeconds: Infinity, firstLife: Infinity, rungDays: LIFE_RUNGS.map(() => Infinity) };
+  }
+  const started = s.playTime;
+  while (isRunning(s) && s.playTime - started < 30 * 86400) {
+    tick(s, step);
+    openWhatCanBeOpened(s);
+  }
+  const worldSeconds = s.playTime - started;
+  clock = worldSeconds <= 3600 ? clock + worldSeconds : nextCheckIn(clock + worldSeconds, checkIns);
+  beginLife(s, 0);
+  return {
+    hole,
+    worldSeconds,
+    firstLife: clock / 86400,
+    rungDays: LIFE_RUNGS.map((_, i) => (clock + rungStart(i)) / 86400),
   };
 }
 
@@ -608,6 +660,20 @@ function main(): void {
     );
     console.log('  ' + HOLE_CLASSES.map((c, i) => `${c.name.replace(' Black Hole', '')} ${day(hole.classDays[i]!)}`).join('  ') + `  limit ${day(hole.limit)}`);
     console.log(`  ${hole.stars} stars, ${hole.feedings} feedings, fed ${(hole.fedFraction * 100).toFixed(0)}% of the time after First Dark`);
+  }
+
+  for (const [policy, light] of [
+    ['first', 2],
+    ['summit', 2],
+    ['first', 0],
+  ] as const) {
+    const life = runLifeCareer({ policy, light });
+    const day = (d: number) => (Number.isFinite(d) ? d.toFixed(1) : '-');
+    console.log(
+      `\n  life, after the hole ${policy === 'first' ? 'fed whenever it can be' : 'fed from the first O star'}, by ${['a red', 'an orange', 'a yellow'][light]} dwarf\n`,
+    );
+    console.log(`  the hole's limit day ${day(life.hole.limit)}   its world took ${formatDuration(life.worldSeconds)}   First Life day ${day(life.firstLife)}`);
+    console.log('  ' + LIFE_RUNGS.map((rung, i) => `${rung.name} ${day(life.rungDays[i]!)}`).join('  '));
   }
 
   const rates = deriveRates(s);
