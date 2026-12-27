@@ -14,6 +14,7 @@ import {
   planetsOf,
   systemSpecOf,
   worldsAlive,
+  worldsWords,
   type LifeStar,
   type SystemSpec,
 } from '../src/sim/planets';
@@ -243,5 +244,6 @@ describe('Leaving: its system coming alive', () => {
     }
     expect(worldsAlive(star, LEAVING_TO)).toEqual({ alive: total, total });
     expect(worldsAlive(star, LEAVING_TO * 10)).toEqual({ alive: total, total });
+    expect(worldsWords(worldsAlive(star, LEAVING_FROM))).toBe(`1 of ${total} worlds`);
   });
 });

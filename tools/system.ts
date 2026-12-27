@@ -1,6 +1,6 @@
 import { createField, type FieldRates } from '../src/render/Field';
 import { LIFE_RUNGS, LIGHTS, lifeAt, lightStage, rungIndexById, rungStart, type Leaves } from '../src/sim/life';
-import { LEAVING_FROM, LEAVING_TO, lifeSystemOf, worldsAlive } from '../src/sim/planets';
+import { LEAVING_FROM, LEAVING_TO, lifeSystemOf, worldsAlive, worldsWords } from '../src/sim/planets';
 import { stageAt, stageIndexById } from '../src/sim/stages';
 
 /**
@@ -89,8 +89,7 @@ function show(): void {
   field.setRates(rates());
   const progress = lifeAt(seconds);
   const rung = LIFE_RUNGS[progress.index]?.name ?? '';
-  const { alive, total } = worldsAlive(star, seconds);
-  label.textContent = `${lightName} dwarf · ${world} · ${rung} · ${(seconds / HOUR).toFixed(1)} h · ${alive} of ${total} worlds alive`;
+  label.textContent = `${lightName} dwarf · ${world} · ${rung} · ${(seconds / HOUR).toFixed(1)} h · ${worldsWords(worldsAlive(star, seconds))} alive`;
 }
 show();
 

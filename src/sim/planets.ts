@@ -402,3 +402,8 @@ export function worldsAlive(star: LifeStar, seconds: number): { alive: number; t
   const bodies = lifeBodiesOf(lifeSystemOf(star));
   return { alive: bodies.filter((body) => seconds >= body.from).length, total: bodies.length };
 }
+
+/** "4 of 9 worlds": the caption's count during Leaving, as spread.ts words the stars after it. */
+export function worldsWords(count: { alive: number; total: number }): string {
+  return `${count.alive} of ${count.total} ${count.total === 1 ? 'world' : 'worlds'}`;
+}
