@@ -581,7 +581,7 @@ const SANS = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-
 /** The light's colour: life's, as on your stars. And the warm glow of the beginning, at the edge of what can be seen. */
 const BEGINNING = 0xffb27a;
 /** Your galaxy as one point among the rest: its own warm light, and life's. */
-const HOME = 0xe6ebb4;
+const HOME = 0xdfe8a8;
 
 /** How far out a shell's texture reaches, past the shell itself: room for the glow round its rim. */
 const SHELL_ROOM = 1.12;
@@ -626,7 +626,7 @@ function makeGalaxy(size: number): Texture {
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const r = Math.hypot((x + 0.5) / size - 0.5, (y + 0.5) / size - 0.5) * 2;
-      const a = (Math.exp(-((r / 0.09) ** 2)) * 0.8 + 0.5 * Math.exp(-r / 0.36)) * (1 - smoothstep(0.62, 1, r));
+      const a = (Math.exp(-((r / 0.08) ** 2)) * 0.75 + 0.55 * Math.exp(-r / 0.42)) * (1 - smoothstep(0.6, 1, r));
       const at = (y * size + x) * 4;
       image.data[at] = 255;
       image.data[at + 1] = 255;
@@ -913,7 +913,7 @@ export function createEdgeView(textures: { dot: Texture }): EdgeViewLayer {
       // Its disc while it is a disc; round once it is a point.
       const round = squash + (1 - squash) * (1 - smoothstep(2, 6, homeR));
       home.scale.set((homeR * 2) / sprites.galaxy.width, (homeR * 2 * round) / sprites.galaxy.height);
-      home.alpha = handed * 0.62;
+      home.alpha = handed * 0.5;
       homeGlow.position.set(f.centreX, f.centreY);
       homeGlow.scale.set((Math.max(5, homeR * 3) * 2) / textures.dot.width);
       homeGlow.alpha = handed * 0.22;
@@ -928,7 +928,7 @@ export function createEdgeView(textures: { dot: Texture }): EdgeViewLayer {
         if (!sprite.visible) continue;
         sprite.position.set(x, y);
         sprite.rotation = f.camera.angle + n.turn;
-        sprite.scale.set((r * 2.2) / sprites.galaxy.width, (r * 2.2 * n.round) / sprites.galaxy.height);
+        sprite.scale.set((r * 2.6) / sprites.galaxy.width, (r * 2.6 * n.round) / sprites.galaxy.height);
         sprite.alpha = local * smoothstep(0.5, 2.5, r);
       }
 

@@ -985,9 +985,11 @@ export function createGalaxyView(textures: { dot: Texture }): GalaxyViewLayer {
         u.uReach = reach;
         u.uFlow = flow;
         u.uAlpha = fade * small;
-        // Denser on a small screen: each star a little fainter, so the galaxy is as bright.
-        const density = stars.count / (Math.PI * camera.scale * camera.scale * camera.squash);
-        u.uGain = clamp(Math.sqrt(DENSITY / Math.max(1e-6, density)), 0.55, 1.25);
+        // Denser on a small screen: each star a little fainter, so the galaxy is as bright. Going
+        // small towards the edge, fainter still, so it keeps the light it has across it and does
+        // not burn white: its stars are no longer told apart.
+        const density = stars.count / (Math.PI * fitted.scale * fitted.scale * camera.squash);
+        u.uGain = clamp(Math.sqrt(DENSITY / Math.max(1e-6, density)), 0.55, 1.25) * away * away;
         (u.uShape as Float32Array).set([shape.speed, shape.core, windingOf(shape), shape.armInner]);
         (u.uWave as Float32Array).set([shape.patternSpeed, shape.crowding, shape.youth, shape.armOuter]);
         (u.uWindow as Float32Array).set([shape.windowMin, shape.windowMax]);
@@ -1070,7 +1072,8 @@ export function createGalaxyView(textures: { dot: Texture }): GalaxyViewLayer {
         const room = clamp(camera.scale / 500, 0.7, 1);
         const point = (8 + 0.6 * heat) * (1.3 - 0.3 * e) * (e + (1 - e) / room) * room * (1 + 0.25 * glint);
         const glow = (26 + 3 * heat) * (1.5 - 0.5 * e) * (e + (1 - e) / room) * room * (1 + 0.18 * mark.lit + 0.45 * glint);
-        const alpha = (f.reducedMotion ? smooth(reveal) : fade) * small;
+        // Going small towards the edge, your stars' lights go before the galaxy does: they are far too big for it.
+        const alpha = (f.reducedMotion ? smooth(reveal) : fade) * small * smoothstep(30, 150, camera.scale);
         mark.point.position.set(mark.x, mark.y);
         mark.point.scale.set(point / dotWidth(textures.dot));
         mark.point.tint = mixColour(mark.star.colour, 0xffffff, 0.35);
